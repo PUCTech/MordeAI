@@ -9,6 +9,7 @@ import os
 import jwt
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 app = FastAPI()
 
@@ -17,6 +18,7 @@ load_dotenv()
 JWT_SECRET = os.getenv("JWT_SECRET")
 JWT_ALGORITMO = "HS256"
 JWT_MINUTOS = 60
+bearer = HTTPBearer(auto_error=False)
 
 class UsuarioRegistro(BaseModel):
     login: str
@@ -38,6 +40,30 @@ class UsuarioLogin(BaseModel):
 class TokenResposta(BaseModel):
     token: str
 
+def usuario_logado(
+    credenciais: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+) -> Usuario:
+    erro = HTTPException(status_code=401, detail="Token ausente ou inválido")
+
+    # 1. Veio um token?
+    if credenciais is None:
+        raise erro
+
+    # 2. O token é válido (assinatura e validade)?
+    try:
+        payload = jwt.decode(
+            credenciais.credentials, JWT_SECRET, algorithms=[JWT_ALGORITMO]
+        )
+    except jwt.InvalidTokenError:
+        raise erro
+
+    # 3. O usuário do token ainda existe?
+    usuario = db.get(Usuario, int(payload["sub"]))
+    if usuario is None:
+        raise erro
+
+    return usuario
 
 @app.post("/auth/registro", status_code=201, response_model=UsuarioResposta)
 def registro(dados: UsuarioRegistro, db: Session = Depends(get_db)):
@@ -86,3 +112,7 @@ def login(dados: UsuarioLogin, db: Session = Depends(get_db)):
 
     # 4. Devolver o token
     return TokenResposta(token=token)
+
+@app.get("/usuarios/me", response_model=UsuarioResposta)
+def perfil(usuario: Usuario = Depends(usuario_logado)):
+    return UsuarioResposta(id=usuario.UsuarioID, login=usuario.Login, nome=usuario.Nome)
