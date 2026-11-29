@@ -4,8 +4,9 @@ from sqlalchemy.orm import Session
 
 from auth import usuario_logado
 from database import get_db
-from models import Restaurante, Tag, Usuario
-from schemas import RestauranteResposta, RestauranteLista
+from models import Restaurante, Tag, Usuario, Horario
+from schemas import RestauranteResposta, RestauranteLista, HorarioItem
+from datetime import time
 
 router = APIRouter(prefix="/restaurantes", tags=["Restaurantes"])
 
@@ -65,3 +66,44 @@ def detalhe(
     usuario: Usuario = Depends(usuario_logado),
 ):
     return para_resposta(buscar_ou_404(db, restaurante_id))
+
+def para_horario(h: Horario) -> HorarioItem:
+    return HorarioItem(
+        diaDaSemana=h.DiaDaSemana,
+        abertura=h.HorarioDeAbertura.strftime("%H:%M"),
+        fechamento=h.HorarioDeFechamento.strftime("%H:%M"),
+    )
+
+
+@router.get("/{restaurante_id}/horarios", response_model=list[HorarioItem])
+def listar_horarios(restaurante_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_logado)):
+    buscar_ou_404(db, restaurante_id)
+    horarios = db.scalars(
+        select(Horario).where(Horario.RestauranteID == restaurante_id)
+        .order_by(Horario.DiaDaSemana, Horario.HorarioDeAbertura)
+    ).all()
+    return [para_horario(h) for h in horarios]
+
+
+@router.put("/{restaurante_id}/horarios", response_model=list[HorarioItem])
+def substituir_horarios(
+    restaurante_id: int,
+    itens: list[HorarioItem],
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_logado),
+):
+    buscar_ou_404(db, restaurante_id)
+    for item in itens:
+        if item.abertura >= item.fechamento:
+            raise HTTPException(status_code=400, detail="A abertura deve ser antes do fechamento")
+    for antigo in db.scalars(select(Horario).where(Horario.RestauranteID == restaurante_id)).all():
+        db.delete(antigo)
+    for item in itens:
+        db.add(Horario(
+            RestauranteID=restaurante_id,
+            DiaDaSemana=item.diaDaSemana,
+            HorarioDeAbertura=time.fromisoformat(item.abertura),
+            HorarioDeFechamento=time.fromisoformat(item.fechamento),
+        ))
+    db.commit()
+    return itens
