@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from errors import registrar_handlers
-from routers import auth as auth_router, restaurantes as restaurantes_router
+from routers import auth as auth_router, restaurantes as restaurantes_router, visitas as visitas_router, favoritos as favoritos_router
 
 
 

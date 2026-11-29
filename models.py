@@ -1,5 +1,5 @@
-from datetime import datetime
-from sqlalchemy import BigInteger, String, DateTime, Float, Numeric, ForeignKey, func
+from datetime import datetime, date, time
+from sqlalchemy import BigInteger, String, DateTime, Date, Time, SmallInteger, Float, Numeric, ForeignKey, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from decimal import Decimal
 
@@ -51,3 +51,31 @@ class Tag(Base):
     )
 
     restaurante: Mapped["Restaurante"] = relationship(back_populates="tags")
+
+class Visita(Base):
+    __tablename__ = "Visita"
+
+    VisitaID: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    RestauranteID: Mapped[int] = mapped_column(BigInteger, ForeignKey("Restaurante.RestauranteID"))
+    UsuarioID: Mapped[int] = mapped_column(BigInteger, ForeignKey("Usuario.UsuarioID"))
+    DataVisita: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class Favorito(Base):
+    __tablename__ = "Favorito"
+
+    FavoritoID: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    RestauranteID: Mapped[int] = mapped_column(BigInteger, ForeignKey("Restaurante.RestauranteID"))
+    UsuarioID: Mapped[int] = mapped_column(BigInteger, ForeignKey("Usuario.UsuarioID"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class Horario(Base):
+    __tablename__ = "HorarioDeFuncionamento"
+
+    HorarioDeFuncionamentoID: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    RestauranteID: Mapped[int] = mapped_column(BigInteger, ForeignKey("Restaurante.RestauranteID"))
+    DiaDaSemana: Mapped[int] = mapped_column(SmallInteger)
+    HorarioDeAbertura: Mapped[time] = mapped_column(Time)
+    HorarioDeFechamento: Mapped[time] = mapped_column(Time)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
