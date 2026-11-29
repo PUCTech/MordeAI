@@ -4,11 +4,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from errors import registrar_handlers
-from routers import auth as auth_router
+from routers import auth as auth_router, restaurantes as restaurantes_router
+
+
 
 load_dotenv()
 
 app = FastAPI(title="MordeAI")
+app.include_router(restaurantes_router.router)
 
 # CORS: quais endereços de front podem chamar a API
 origens = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
@@ -28,3 +31,5 @@ app.include_router(auth_router.router)
 @app.get("/")
 def raiz():
     return {"status": "ok"}
+
+app.include_router(restaurantes_router.router)
