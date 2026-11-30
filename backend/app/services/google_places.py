@@ -1,8 +1,10 @@
 import logging
+from datetime import time
 from typing import Any
 import httpx
+from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.services.supabase_client import get_supabase
+from app.models.models import Restaurante, Tags, HorarioDeFuncionamento
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +22,6 @@ FIELD_MASK = (
     "places.regularOpeningHours"
 )
 
-# Tipos genéricos do Google que não agregam valor como tags culinárias
 IGNORED_TYPES = {
     "point_of_interest",
     "establishment",
@@ -33,7 +34,7 @@ IGNORED_TYPES = {
 async def search_places(query: str, max_results: int = 10) -> list[dict[str, Any]]:
     """Busca restaurantes na Google Places API (New) via Text Search."""
     if not settings.GOOGLE_MAPS_API_KEY:
-        raise ValueError("GOOGLE_MAPS_API_KEY não está configurada no .env")
+        raise ValueError("GOOGLE_MAPS_API_KEY nao esta configurada no .env")
 
     headers = {
         "Content-Type": "application/json",
@@ -58,22 +59,20 @@ async def search_places(query: str, max_results: int = 10) -> list[dict[str, Any
         return data.get("places", [])
 
 
-def _format_time(hour: int | None, minute: int | None) -> str | None:
+def _parse_time(hour: int | None, minute: int | None) -> time | None:
     if hour is None:
         return None
-    minute_val = minute or 0
-    return f"{hour:02d}:{minute_val:02d}:00"
+    return time(hour=hour, minute=minute or 0)
 
 
-async def import_places_to_supabase(places: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def sync_places_with_db(places: list[dict[str, Any]], db: Session) -> list[Restaurante]:
     """
-    Formata e insere/atualiza os restaurantes no Supabase:
-    1. Tabela 'Restaurante'
-    2. Tabela 'Tags'
-    3. Tabela 'Horario De Funcionamento'
+    Insere ou atualiza os restaurantes no PostgreSQL usando SQLAlchemy:
+    1. Tabela Restaurante (baseado no GooglePlaceID)
+    2. Tabela Tags
+    3. Tabela Horario De Funcionamento
     """
-    supabase = get_supabase()
-    imported_restaurants = []
+    saved_restaurants = []
 
     for place in places:
         google_id = place.get("id")
@@ -81,108 +80,96 @@ async def import_places_to_supabase(places: list[dict[str, Any]]) -> list[dict[s
             continue
 
         display_name = place.get("displayName", {}).get("text", "")
-        address = place.get("formattedAddress", "")
-        phone = place.get("nationalPhoneNumber", "")
+        address = place.get("formattedAddress") or "Endereço não informado"
+        phone = place.get("nationalPhoneNumber")
         location = place.get("location", {})
         latitude = location.get("latitude")
         longitude = location.get("longitude")
         rating = place.get("rating")
 
-        # 1. Upsert na tabela 'Restaurante' baseado no GooglePlaceID
-        restaurante_payload = {
-            "GooglePlaceID": google_id,
-            "Nome": display_name,
-            "Endereço": address,
-            "Telefone": phone,
-            "Latitude": latitude,
-            "Longitude": longitude,
-            "NotaGoogle": rating,
-        }
-
-        # Realiza upsert
-        res = (
-            supabase.table("Restaurante")
-            .upsert(restaurante_payload, on_conflict="GooglePlaceID")
-            .execute()
+        # 1. Busca se ja existe pelo GooglePlacesID
+        restaurante = (
+            db.query(Restaurante)
+            .filter(Restaurante.GooglePlacesID == google_id)
+            .first()
         )
 
-        if not res.data:
-            logger.warning(f"Não foi possível salvar o restaurante: {display_name}")
-            continue
+        if not restaurante:
+            restaurante = Restaurante(
+                GooglePlacesID=google_id,
+                Nome=display_name,
+                Endereço=address,
+                Telefone=phone,
+                Latitude=latitude,
+                Longitude=longitude,
+                NotaGoogle=rating,
+            )
+            db.add(restaurante)
+            db.flush()  # Gera o RestauranteID
+        else:
+            # Atualiza os dados existentes
+            restaurante.Nome = display_name
+            restaurante.Endereço = address
+            restaurante.Telefone = phone
+            restaurante.Latitude = latitude
+            restaurante.Longitude = longitude
+            restaurante.NotaGoogle = rating
+            db.flush()
 
-        restaurante_salvo = res.data[0]
-        # Recupera o identificador gerado no banco (RestauranteID)
-        restaurante_id = (
-            restaurante_salvo.get("RestauranteID")
-            or restaurante_salvo.get("restauranteid")
-            or restaurante_salvo.get("id")
-        )
+        saved_restaurants.append(restaurante)
 
-        if not restaurante_id:
-            continue
-
-        imported_restaurants.append(restaurante_salvo)
-
-        # 2. Inserir Tags
+        # 2. Sincroniza Tags
         tags_set = set()
         primary_type_obj = place.get("primaryTypeDisplayName")
         if primary_type_obj and primary_type_obj.get("text"):
             tags_set.add(primary_type_obj["text"].title())
 
-        # Adiciona tipos relevantes
         for t in place.get("types", []):
             if t not in IGNORED_TYPES:
-                readable_tag = t.replace("_", " ").title()
-                tags_set.add(readable_tag)
+                readable = t.replace("_", " ").title()
+                tags_set.add(readable)
 
-        # Busca tags já existentes para este restaurante para não duplicar
-        existing_tags_res = (
-            supabase.table("Tags")
-            .select("NomeTag")
-            .eq("RestauranteID", restaurante_id)
-            .execute()
-        )
         existing_tags = {
-            row["NomeTag"].lower() for row in existing_tags_res.data if row.get("NomeTag")
+            tag.NomeTag.lower()
+            for tag in db.query(Tags).filter(Tags.RestauranteID == restaurante.RestauranteID).all()
         }
 
-        new_tags_payload = [
-            {"RestauranteID": restaurante_id, "NomeTag": tag}
-            for tag in tags_set
-            if tag.lower() not in existing_tags
-        ]
+        for new_tag in tags_set:
+            if new_tag.lower() not in existing_tags:
+                tag_model = Tags(
+                    RestauranteID=restaurante.RestauranteID,
+                    NomeTag=new_tag
+                )
+                db.add(tag_model)
 
-        if new_tags_payload:
-            supabase.table("Tags").insert(new_tags_payload).execute()
-
-        # 3. Inserir Horários de Funcionamento
+        # 3. Sincroniza Horarios de Funcionamento
         opening_hours = place.get("regularOpeningHours", {})
         periods = opening_hours.get("periods", [])
 
         if periods:
-            # Remove horários antigos para atualizar com os novos
-            supabase.table("Horario De Funcionamento").delete().eq(
-                "RestauranteID", restaurante_id
-            ).execute()
+            # Remove horarios antigos e insere os novos
+            db.query(HorarioDeFuncionamento).filter(
+                HorarioDeFuncionamento.RestauranteID == restaurante.RestauranteID
+            ).delete()
 
-            horarios_payload = []
             for period in periods:
                 open_info = period.get("open", {})
                 close_info = period.get("close", {})
-
-                dia_semana = open_info.get("day")  # 0 a 6
-                hora_abertura = _format_time(open_info.get("hour"), open_info.get("minute"))
-                hora_fechamento = _format_time(close_info.get("hour"), close_info.get("minute"))
+                dia_semana = open_info.get("day")
 
                 if dia_semana is not None:
-                    horarios_payload.append({
-                        "RestauranteID": restaurante_id,
-                        "DiaDaSemana": dia_semana,
-                        "HorarioDeAbertura": hora_abertura,
-                        "HorarioDeFechamento": hora_fechamento,
-                    })
+                    horario_abertura = _parse_time(open_info.get("hour"), open_info.get("minute"))
+                    horario_fechamento = _parse_time(close_info.get("hour"), close_info.get("minute"))
 
-            if horarios_payload:
-                supabase.table("Horario De Funcionamento").insert(horarios_payload).execute()
+                    # Apenas insere se ambos os horarios forem validos (NOT NULL no schema)
+                    if horario_abertura and horario_fechamento:
+                        horario_model = HorarioDeFuncionamento(
+                            RestauranteID=restaurante.RestauranteID,
+                            DiaDaSemana=dia_semana,
+                            HorarioDeAbertura=horario_abertura,
+                            HorarioDeFechamento=horario_fechamento,
+                        )
+                        db.add(horario_model)
 
-    return imported_restaurants
+    db.commit()
+    return saved_restaurants

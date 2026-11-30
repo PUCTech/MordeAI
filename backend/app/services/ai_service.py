@@ -1,0 +1,203 @@
+import json
+import logging
+from typing import Any
+from google import genai
+from google.genai import types
+from sqlalchemy.orm import Session
+from app.core.config import settings
+from app.models.models import Usuario, Restaurante, Review, Visita, Favorito
+
+logger = logging.getLogger(__name__)
+
+GEMINI_MODEL_NAME = "gemini-2.5-flash"
+
+
+def _get_gemini_client() -> genai.Client:
+    """Instancia o cliente da Google GenAI SDK."""
+    if not settings.GEMINI_API_KEY:
+        raise ValueError("GEMINI_API_KEY nao esta configurada no arquivo .env")
+    return genai.Client(api_key=settings.GEMINI_API_KEY)
+
+
+def get_user_gastronomic_profile(usuario_id: int, db: Session) -> dict[str, Any]:
+    """
+    Busca no banco via SQLAlchemy o historico gastronomico completo do usuario:
+    - Perfil e Nome
+    - Restaurantes favoritos
+    - Reviews feitas (positivas e negativas)
+    - Historico de visitas registradas
+    """
+    usuario = db.query(Usuario).filter(Usuario.UsuarioID == usuario_id).first()
+    user_name = usuario.Nome if usuario else "Amigo Gastronomico"
+
+    # 1. Favoritos
+    favoritos_query = db.query(Favorito).filter(Favorito.UsuarioID == usuario_id).all()
+    favoritos = []
+    for fav in favoritos_query:
+        if fav.restaurante:
+            tags = [t.NomeTag for t in fav.restaurante.tags if t.NomeTag]
+            favoritos.append({"Nome": fav.restaurante.Nome, "Tags": tags})
+
+    # 2. Reviews
+    reviews_query = db.query(Review).filter(Review.UsuarioID == usuario_id).all()
+    reviews_positivas = []
+    reviews_negativas = []
+
+    for rev in reviews_query:
+        nome_rest = rev.restaurante.Nome if rev.restaurante else "Restaurante"
+        tags = [t.NomeTag for t in rev.restaurante.tags] if rev.restaurante else []
+        detalhe = {
+            "Restaurante": nome_rest,
+            "Nota": rev.Nota,
+            "Comentario": rev.Comentario,
+            "Tags": tags,
+        }
+        if rev.Nota >= 4:
+            reviews_positivas.append(detalhe)
+        elif rev.Nota <= 2 and rev.Nota > 0:
+            reviews_negativas.append(detalhe)
+
+    # 3. Visitas
+    visitas_query = db.query(Visita).filter(Visita.UsuarioID == usuario_id).all()
+    visitas = [
+        {
+            "Restaurante": vis.restaurante.Nome if vis.restaurante else "Restaurante",
+            "DataVisita": str(vis.DataVisita)
+        }
+        for vis in visitas_query
+    ]
+
+    return {
+        "usuario": {"UsuarioID": usuario_id, "Nome": user_name},
+        "favoritos": favoritos,
+        "reviews_positivas": reviews_positivas,
+        "reviews_negativas": reviews_negativas,
+        "visitas": visitas,
+    }
+
+
+def get_available_restaurants(db: Session, limit: int = 30) -> list[dict[str, Any]]:
+    """Busca restaurantes cadastrados no banco para o catalogo de sugestoes da IA."""
+    restaurantes = db.query(Restaurante).limit(limit).all()
+    catalog = []
+    for r in restaurantes:
+        tags = [t.NomeTag for t in r.tags if t.NomeTag]
+        catalog.append({
+            "RestauranteID": r.RestauranteID,
+            "Nome": r.Nome,
+            "Endereco": r.Endereço,
+            "Telefone": r.Telefone,
+            "NotaGoogle": r.NotaGoogle,
+            "Tags": tags,
+        })
+    return catalog
+
+
+async def generate_chat_recommendation(
+    usuario_id: int,
+    user_message: str,
+    db: Session,
+    conversation_history: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
+    """
+    Gera recomendacao gastronomica inteligente usando Gemini 2.5 Flash e SQLAlchemy,
+    contextualizada com o perfil do usuario.
+    """
+    client = _get_gemini_client()
+
+    profile = get_user_gastronomic_profile(usuario_id, db)
+    catalog = get_available_restaurants(db)
+    user_name = profile["usuario"]["Nome"]
+
+    system_instruction = f"""
+Voce e o Concierge Gastronomico Inteligente do MordeAI, um diario gastronomico pessoal.
+Seu objetivo e ajudar o usuario ({user_name}) com recomendacoes altamente personalizadas, acolhedoras e fundamentadas no que ele ja visitou e gostou.
+
+PERFIL DO USUARIO:
+- Nome: {user_name}
+- Restaurantes Favoritos: {json.dumps(profile['favoritos'], ensure_ascii=False)}
+- Lugares que visitou e AVALIOU BEM (Nota >= 4): {json.dumps(profile['reviews_positivas'], ensure_ascii=False)}
+- Lugares que NAO gostou muito (Nota <= 2): {json.dumps(profile['reviews_negativas'], ensure_ascii=False)}
+- Total de visitas registradas: {len(profile['visitas'])}
+
+RESTAURANTES DISPONIVEIS NO MORDEAI:
+{json.dumps(catalog, ensure_ascii=False)}
+
+DIRETRIZES DE RESPOSTA:
+1. Conecte sua recomendacao com o historico real dele (ex: "Como voce deu nota 5 para o restaurante X e adorou massas italianas, tenho certeza que vai gostar de...").
+2. Evite sugerir tipos de culinaria ou locais que ele avaliou negativamente, a menos que ele peca especificamente.
+3. Se ele pedir uma categoria nova que nunca visitou, incentive a nova experiencia citando que e uma otima chance de expandir o diario dele.
+4. Alem do texto conversacional amigavel, retorne SEMPRE um bloco JSON no final da sua resposta, delimitado por ```json ... ``` com o formato:
+{{
+  "recommended_ids": [id_restaurante_1, id_restaurante_2],
+  "reasons": {{
+     "id_restaurante_1": "Motivo curto de 1 frase",
+     "id_restaurante_2": "Motivo curto de 1 frase"
+  }}
+}}
+Se nenhum restaurante do catalogo se encaixar ou for apenas uma conversa geral, retorne recommended_ids vazio: [].
+"""
+
+    contents = []
+
+    if conversation_history:
+        for msg in conversation_history:
+            role = "user" if msg.get("role") == "user" else "model"
+            contents.append(
+                types.Content(
+                    role=role,
+                    parts=[types.Part.from_text(text=msg.get("content", ""))]
+                )
+            )
+
+    contents.append(
+        types.Content(
+            role="user",
+            parts=[types.Part.from_text(text=user_message)]
+        )
+    )
+
+    response = client.models.generate_content(
+        model=GEMINI_MODEL_NAME,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            temperature=0.7,
+        )
+    )
+
+    full_text = response.text or ""
+    reply_text = full_text
+    recommended_ids = []
+    reasons = {}
+
+    if "```json" in full_text:
+        try:
+            parts = full_text.split("```json")
+            reply_text = parts[0].strip()
+            json_part = parts[1].split("```")[0].strip()
+            parsed = json.loads(json_part)
+            recommended_ids = parsed.get("recommended_ids", [])
+            reasons = parsed.get("reasons", {})
+        except Exception as e:
+            logger.warning(f"Nao foi possivel extrair JSON estruturado da resposta do Gemini: {e}")
+
+    catalog_map = {r["RestauranteID"]: r for r in catalog}
+    recommended_structured = []
+
+    for rid in recommended_ids:
+        rest = catalog_map.get(rid)
+        if rest:
+            recommended_structured.append({
+                "RestauranteID": rest["RestauranteID"],
+                "Nome": rest["Nome"],
+                "Endereco": rest.get("Endereco"),
+                "NotaGoogle": rest.get("NotaGoogle"),
+                "Tags": rest.get("Tags", []),
+                "MotivoRecomendacao": reasons.get(str(rid)) or reasons.get(rid),
+            })
+
+    return {
+        "reply": reply_text,
+        "recommended_restaurants": recommended_structured
+    }

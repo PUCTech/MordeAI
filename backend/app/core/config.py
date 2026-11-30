@@ -5,12 +5,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 class Settings(BaseSettings):
+    DATABASE_URL: str = ""
     GOOGLE_MAPS_API_KEY: str = ""
     SUPABASE_URL: str = ""
     SUPABASE_KEY: str = ""
     GEMINI_API_KEY: str = ""
     ENVIRONMENT: str = "development"
     PORT: int = 8000
+
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        """Ajusta o prefixo de postgres:// para postgresql:// exigido pelo SQLAlchemy."""
+        url = self.DATABASE_URL
+        if url.startswith("postgres://"):
+            url = url.replace("postgres://", "postgresql://", 1)
+        return url
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),

@@ -1,44 +1,77 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
+from sqlalchemy.orm import Session
+from app.core.database import get_db
 from app.schemas.places import PlacesSearchRequest
-from app.services.google_places import search_places, import_places_to_supabase
-from app.services.supabase_client import get_supabase
+from app.services.google_places import search_places, sync_places_with_db
+from app.models.models import Restaurante
 
 router = APIRouter(prefix="/places", tags=["Google Places & Restaurantes"])
 
+
 @router.post("/search-and-sync")
-async def search_and_sync_places(request: PlacesSearchRequest):
+async def search_and_sync_places(request: PlacesSearchRequest, db: Session = Depends(get_db)):
     """
-    Busca restaurantes no Google Places e salva/atualiza automaticamente
-    nas tabelas 'Restaurante', 'Tags' e 'Horario De Funcionamento' no Supabase.
+    Busca restaurantes no Google Places e salva/atualiza no PostgreSQL
+    usando SQLAlchemy nas tabelas 'Restaurante', 'Tags' e 'Horario De Funcionamento'.
     """
     try:
         raw_places = await search_places(query=request.query, max_results=request.max_results)
         if not raw_places:
-            return {"message": "Nenhum restaurante encontrado para a busca.", "imported_count": 0, "restaurants": []}
+            return {
+                "message": "Nenhum restaurante encontrado para a busca.",
+                "imported_count": 0,
+                "restaurants": []
+            }
 
-        saved_restaurants = await import_places_to_supabase(raw_places)
+        saved = sync_places_with_db(raw_places, db)
         return {
-            "message": f"{len(saved_restaurants)} restaurante(s) sincronizado(s) com sucesso!",
-            "imported_count": len(saved_restaurants),
-            "restaurants": saved_restaurants,
+            "message": f"{len(saved)} restaurante(s) sincronizado(s) com sucesso!",
+            "imported_count": len(saved),
+            "restaurants": [
+                {
+                    "RestauranteID": r.RestauranteID,
+                    "Nome": r.Nome,
+                    "Endereco": r.Endereço,
+                    "NotaGoogle": r.NotaGoogle,
+                    "GooglePlaceID": r.GooglePlaceID,
+                    "Tags": [t.NomeTag for t in r.tags]
+                }
+                for r in saved
+            ],
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/restaurants")
-async def list_restaurants(
+def list_restaurants(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    cuisine: str | None = None
+    db: Session = Depends(get_db)
 ):
-    """Lista os restaurantes cadastrados no banco de dados do MordeAI."""
+    """Lista os restaurantes cadastrados no banco via SQLAlchemy."""
     try:
-        supabase = get_supabase()
-        query = supabase.table("Restaurante").select("*, Tags(NomeTag), Horario De Funcionamento(*)")
-        
-        query = query.range(offset, offset + limit - 1)
-        res = query.execute()
-        return res.data
+        restaurantes = db.query(Restaurante).offset(offset).limit(limit).all()
+        return [
+            {
+                "RestauranteID": r.RestauranteID,
+                "Nome": r.Nome,
+                "Endereco": r.Endereço,
+                "Telefone": r.Telefone,
+                "NotaGoogle": r.NotaGoogle,
+                "Latitude": r.Latitude,
+                "Longitude": r.Longitude,
+                "Tags": [t.NomeTag for t in r.tags],
+                "Horarios": [
+                    {
+                        "DiaDaSemana": h.DiaDaSemana,
+                        "HorarioDeAbertura": str(h.HorarioDeAbertura) if h.HorarioDeAbertura else None,
+                        "HorarioDeFechamento": str(h.HorarioDeFechamento) if h.HorarioDeFechamento else None,
+                    }
+                    for h in r.horarios
+                ]
+            }
+            for r in restaurantes
+        ]
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

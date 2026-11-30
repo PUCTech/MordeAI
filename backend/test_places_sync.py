@@ -1,14 +1,15 @@
 import asyncio
 import sys
 from app.core.config import settings
-from app.services.google_places import search_places, import_places_to_supabase
-from app.services.supabase_client import get_supabase
+from app.core.database import get_sessionmaker
+from app.services.google_places import search_places, sync_places_with_db
+from app.models.models import Restaurante
 
 async def main():
     query = sys.argv[1] if len(sys.argv) > 1 else "restaurantes italianos em Pinheiros Sao Paulo"
     
     print("=" * 60)
-    print("MordeAI - Teste de Sincronizacao Google Places -> Supabase")
+    print("MordeAI - Teste de Sincronizacao Google Places -> SQLAlchemy")
     print("=" * 60)
     print(f"Termo de busca: '{query}'")
     
@@ -17,18 +18,19 @@ async def main():
         print("\n[ERRO] 'GOOGLE_MAPS_API_KEY' nao esta definida no arquivo .env!")
         return
         
-    if not settings.SUPABASE_URL or not settings.SUPABASE_KEY:
-        print("\n[ERRO] 'SUPABASE_URL' ou 'SUPABASE_KEY' nao estao definidas no arquivo .env!")
+    if not settings.DATABASE_URL:
+        print("\n[ERRO] 'DATABASE_URL' nao esta definida no arquivo .env!")
         return
 
-    # 2. Teste de conexao com o Supabase
-    print("\n[1/3] Conectando ao Supabase...")
+    # 2. Teste de conexao com o PostgreSQL via SQLAlchemy
+    print("\n[1/3] Conectando ao PostgreSQL via SQLAlchemy...")
     try:
-        supabase = get_supabase()
-        supabase.table("Restaurante").select("RestauranteID").limit(1).execute()
-        print("  [OK] Conexao com Supabase bem sucedida!")
+        SessionLocal = get_sessionmaker()
+        db = SessionLocal()
+        count = db.query(Restaurante).count()
+        print(f"  [OK] Conexao bem sucedida! Total de restaurantes no banco: {count}")
     except Exception as e:
-        print(f"  [ERRO] Falha na conexao com Supabase: {e}")
+        print(f"  [ERRO] Falha na conexao com o banco: {e}")
         return
 
     # 3. Busca no Google Places
@@ -42,16 +44,18 @@ async def main():
             print(f"    {i}. {name} ({addr})")
     except Exception as e:
         print(f"  [ERRO] Falha ao buscar no Google Places: {e}")
+        db.close()
         return
 
-    # 4. Sincronizacao no Banco
+    # 4. Sincronizacao no Banco com SQLAlchemy
     print("\n[3/3] Sincronizando com as tabelas (Restaurante, Tags, Horario De Funcionamento)...")
     try:
-        saved = await import_places_to_supabase(places)
-        print(f"  [OK] {len(saved)} restaurantes sincronizados/atualizados com sucesso no Supabase!")
+        saved = sync_places_with_db(places, db)
+        print(f"  [OK] {len(saved)} restaurantes sincronizados com sucesso via SQLAlchemy!")
     except Exception as e:
-        print(f"  [ERRO] Falha ao salvar no Supabase: {e}")
-        return
+        print(f"  [ERRO] Falha ao salvar no banco: {e}")
+    finally:
+        db.close()
 
     print("\n[SUCESSO] Teste concluido com sucesso!")
 
