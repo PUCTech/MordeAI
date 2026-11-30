@@ -87,7 +87,7 @@ def get_available_restaurants(db: Session, limit: int = 30) -> list[dict[str, An
             "Nome": r.Nome,
             "Endereco": r.Endereço,
             "Telefone": r.Telefone,
-            "NotaGoogle": r.NotaGoogle,
+            "NotaGoogle": float(r.NotaGoogle) if r.NotaGoogle is not None else None,
             "Tags": tags,
         })
     return catalog
@@ -115,13 +115,13 @@ Seu objetivo e ajudar o usuario ({user_name}) exclusivamente com recomendacoes g
 
 PERFIL DO USUARIO:
 - Nome: {user_name}
-- Restaurantes Favoritos: {json.dumps(profile['favoritos'], ensure_ascii=False)}
-- Lugares que visitou e AVALIOU BEM (Nota >= 4): {json.dumps(profile['reviews_positivas'], ensure_ascii=False)}
-- Lugares que NAO gostou muito (Nota <= 2): {json.dumps(profile['reviews_negativas'], ensure_ascii=False)}
+- Restaurantes Favoritos: {json.dumps(profile['favoritos'], default=str, ensure_ascii=False)}
+- Lugares que visitou e AVALIOU BEM (Nota >= 4): {json.dumps(profile['reviews_positivas'], default=str, ensure_ascii=False)}
+- Lugares que NAO gostou muito (Nota <= 2): {json.dumps(profile['reviews_negativas'], default=str, ensure_ascii=False)}
 - Total de visitas registradas: {len(profile['visitas'])}
 
 RESTAURANTES DISPONIVEIS NO MORDEAI:
-{json.dumps(catalog, ensure_ascii=False)}
+{json.dumps(catalog, default=str, ensure_ascii=False)}
 
 REGRA ESTRITA DE ESCOPO (GUARDRAIL):
 1. Seu dominio de atuacao e EXCLUSIVAMENTE gastronomia, comida, bebidas, restaurantes, culinaria, experiencias gastronomicas e preferencias de paladar.
