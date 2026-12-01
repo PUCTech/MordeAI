@@ -9,7 +9,7 @@ from app.models.models import Usuario, Restaurante, Review, Visita, Favorito
 
 logger = logging.getLogger(__name__)
 
-GEMINI_MODEL_NAME = "gemini-2.5-flash"
+GEMINI_MODEL_NAME = settings.GEMINI_MODEL_NAME
 
 
 def _get_gemini_client() -> genai.Client:
@@ -165,14 +165,34 @@ Se nenhum restaurante do catalogo se encaixar, for saudacao inicial ou pergunta 
         )
     )
 
-    response = client.models.generate_content(
-        model=GEMINI_MODEL_NAME,
-        contents=contents,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            temperature=0.7,
-        )
-    )
+    # 4. Chama a API do Gemini com fallback automatico em caso de sobrecarga temporaria (503)
+    candidate_models = [
+        GEMINI_MODEL_NAME,
+        "gemini-3.5-flash",
+        "gemini-3.1-flash-lite",
+    ]
+
+    response = None
+    last_error = None
+
+    for model_name in candidate_models:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=0.7,
+                )
+            )
+            if response and response.text:
+                break
+        except Exception as e:
+            last_error = e
+            logger.warning(f"Tentativa com modelo {model_name} falhou: {e}. Tentando proximo...")
+
+    if not response or not response.text:
+        raise last_error or RuntimeError("Nenhum modelo Gemini respondeu.")
 
     full_text = response.text or ""
     reply_text = full_text

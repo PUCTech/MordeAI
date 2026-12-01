@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = ""
     SUPABASE_KEY: str = ""
     GEMINI_API_KEY: str = ""
+    GEMINI_MODEL_NAME: str = "gemini-3.8-flash"
     ENVIRONMENT: str = "development"
     PORT: int = 8000
 
