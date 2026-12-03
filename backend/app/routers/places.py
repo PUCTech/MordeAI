@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query, Depends
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from app.core.database import get_db
 from app.schemas.places import PlacesSearchRequest
 from app.services.google_places import search_places, sync_places_with_db
@@ -12,7 +12,7 @@ router = APIRouter(prefix="/places", tags=["Google Places & Restaurantes"])
 async def search_and_sync_places(request: PlacesSearchRequest, db: Session = Depends(get_db)):
     """
     Busca restaurantes no Google Places e salva/atualiza no PostgreSQL
-    usando SQLAlchemy nas tabelas 'Restaurante', 'Tags' e 'Horario De Funcionamento'.
+    usando SQLAlchemy nas tabelas 'Restaurante', 'Tags' e 'HorarioDeFuncionamento'.
     """
     try:
         raw_places = await search_places(query=request.query, max_results=request.max_results)
@@ -32,13 +32,15 @@ async def search_and_sync_places(request: PlacesSearchRequest, db: Session = Dep
                     "RestauranteID": r.RestauranteID,
                     "Nome": r.Nome,
                     "Endereco": r.Endereço,
-                    "NotaGoogle": r.NotaGoogle,
+                    "NotaGoogle": float(r.NotaGoogle) if r.NotaGoogle is not None else None,
                     "GooglePlaceID": r.GooglePlaceID,
                     "Tags": [t.NomeTag for t in r.tags]
                 }
                 for r in saved
             ],
         }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -51,14 +53,21 @@ def list_restaurants(
 ):
     """Lista os restaurantes cadastrados no banco via SQLAlchemy."""
     try:
-        restaurantes = db.query(Restaurante).offset(offset).limit(limit).all()
+        restaurantes = (
+            db.query(Restaurante)
+            .options(selectinload(Restaurante.tags), selectinload(Restaurante.horarios))
+            .order_by(Restaurante.RestauranteID.asc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
         return [
             {
                 "RestauranteID": r.RestauranteID,
                 "Nome": r.Nome,
                 "Endereco": r.Endereço,
                 "Telefone": r.Telefone,
-                "NotaGoogle": r.NotaGoogle,
+                "NotaGoogle": float(r.NotaGoogle) if r.NotaGoogle is not None else None,
                 "Latitude": r.Latitude,
                 "Longitude": r.Longitude,
                 "Tags": [t.NomeTag for t in r.tags],

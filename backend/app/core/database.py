@@ -16,7 +16,7 @@ def get_engine():
         if not db_url:
             raise ValueError(
                 "DATABASE_URL nao configurada no arquivo .env. "
-                "Exemplo: postgresql://postgres:senha@db.projeto.supabase.co:5432/postgres"
+                "Exemplo: postgresql://usuario:senha@host:5432/postgres"
             )
         _engine = create_engine(
             db_url,

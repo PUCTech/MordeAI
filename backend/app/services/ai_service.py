@@ -3,7 +3,7 @@ import logging
 from typing import Any
 from google import genai
 from google.genai import types
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.config import settings
 from app.models.models import Usuario, Restaurante, Review, Visita, Favorito
 
@@ -31,7 +31,12 @@ def get_user_gastronomic_profile(usuario_id: int, db: Session) -> dict[str, Any]
     user_name = usuario.Nome if usuario else "Amigo Gastronomico"
 
     # 1. Favoritos
-    favoritos_query = db.query(Favorito).filter(Favorito.UsuarioID == usuario_id).all()
+    favoritos_query = (
+        db.query(Favorito)
+        .options(joinedload(Favorito.restaurante).selectinload(Restaurante.tags))
+        .filter(Favorito.UsuarioID == usuario_id)
+        .all()
+    )
     favoritos = []
     for fav in favoritos_query:
         if fav.restaurante:
@@ -39,7 +44,12 @@ def get_user_gastronomic_profile(usuario_id: int, db: Session) -> dict[str, Any]
             favoritos.append({"Nome": fav.restaurante.Nome, "Tags": tags})
 
     # 2. Reviews
-    reviews_query = db.query(Review).filter(Review.UsuarioID == usuario_id).all()
+    reviews_query = (
+        db.query(Review)
+        .options(joinedload(Review.restaurante).selectinload(Restaurante.tags))
+        .filter(Review.UsuarioID == usuario_id)
+        .all()
+    )
     reviews_positivas = []
     reviews_negativas = []
 
@@ -58,7 +68,12 @@ def get_user_gastronomic_profile(usuario_id: int, db: Session) -> dict[str, Any]
             reviews_negativas.append(detalhe)
 
     # 3. Visitas
-    visitas_query = db.query(Visita).filter(Visita.UsuarioID == usuario_id).all()
+    visitas_query = (
+        db.query(Visita)
+        .options(joinedload(Visita.restaurante))
+        .filter(Visita.UsuarioID == usuario_id)
+        .all()
+    )
     visitas = [
         {
             "Restaurante": vis.restaurante.Nome if vis.restaurante else "Restaurante",
@@ -78,7 +93,13 @@ def get_user_gastronomic_profile(usuario_id: int, db: Session) -> dict[str, Any]
 
 def get_available_restaurants(db: Session, limit: int = 30) -> list[dict[str, Any]]:
     """Busca restaurantes cadastrados no banco para o catalogo de sugestoes da IA."""
-    restaurantes = db.query(Restaurante).limit(limit).all()
+    restaurantes = (
+        db.query(Restaurante)
+        .options(selectinload(Restaurante.tags))
+        .order_by(Restaurante.NotaGoogle.desc().nullslast(), Restaurante.RestauranteID.asc())
+        .limit(limit)
+        .all()
+    )
     catalog = []
     for r in restaurantes:
         tags = [t.NomeTag for t in r.tags if t.NomeTag]
@@ -100,7 +121,7 @@ async def generate_chat_recommendation(
     conversation_history: list[dict[str, str]] | None = None
 ) -> dict[str, Any]:
     """
-    Gera recomendacao gastronomica inteligente usando Gemini 2.5 Flash e SQLAlchemy,
+    Gera recomendacao gastronomica inteligente usando Google Gemini e SQLAlchemy,
     contextualizada com o perfil do usuario.
     """
     client = _get_gemini_client()

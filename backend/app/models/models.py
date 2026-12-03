@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import (
     Column,
     BigInteger,
@@ -16,6 +16,14 @@ from sqlalchemy.orm import relationship
 from app.core.database import Base
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _utc_now_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 class Usuario(Base):
     __tablename__ = "Usuario"
 
@@ -23,7 +31,7 @@ class Usuario(Base):
     Login = Column(String, unique=True, nullable=False)
     Senha = Column(String, nullable=False)
     Nome = Column(String, unique=True, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False)
 
     @property
     def CreatedAt(self):
@@ -50,7 +58,7 @@ class Restaurante(Base):
     Latitude = Column(Float, nullable=True)
     Longitude = Column(Float, nullable=True)
     NotaGoogle = Column(Numeric, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utc_now_naive)
 
     @property
     def GooglePlaceID(self):
@@ -82,8 +90,8 @@ class Tags(Base):
     TagsID = Column(BigInteger, primary_key=True, autoincrement=True)
     RestauranteID = Column(BigInteger, ForeignKey("Restaurante.RestauranteID"), nullable=False)
     NomeTag = Column(String, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=_utc_now, onupdate=_utc_now)
 
     @property
     def CreatedAt(self):
@@ -104,8 +112,8 @@ class HorarioDeFuncionamento(Base):
     DiaDaSemana = Column(SmallInteger, nullable=False)
     HorarioDeAbertura = Column(Time, nullable=False)
     HorarioDeFechamento = Column(Time, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=_utc_now, onupdate=_utc_now)
 
     @property
     def CreatedAt(self):
@@ -126,8 +134,8 @@ class Review(Base):
     UsuarioID = Column(BigInteger, ForeignKey("Usuario.UsuarioID"), nullable=False)
     Nota = Column(SmallInteger, nullable=False)
     Comentario = Column(Text, nullable=True)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=_utc_now, onupdate=_utc_now)
 
     @property
     def CreatedAt(self):
@@ -148,7 +156,7 @@ class Visita(Base):
     RestauranteID = Column(BigInteger, ForeignKey("Restaurante.RestauranteID"), nullable=False)
     UsuarioID = Column(BigInteger, ForeignKey("Usuario.UsuarioID"), nullable=False)
     DataVisita = Column(Date, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False)
 
     @property
     def CreatedAt(self):
@@ -164,7 +172,7 @@ class Favorito(Base):
     FavoritoID = Column(BigInteger, primary_key=True, autoincrement=True)
     RestauranteID = Column(BigInteger, ForeignKey("Restaurante.RestauranteID"), nullable=False)
     UsuarioID = Column(BigInteger, ForeignKey("Usuario.UsuarioID"), nullable=False)
-    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False)
 
     @property
     def CreatedAt(self):

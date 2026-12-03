@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 class PlacesSearchRequest(BaseModel):
     query: str = Field(..., description="Termo de busca, ex: 'restaurante italiano em Pinheiros'")
@@ -14,5 +14,4 @@ class RestaurantResponse(BaseModel):
     Longitude: float | None = None
     NotaGoogle: float | None = None
 
-    class Config:
-        extra = "allow"
+    model_config = ConfigDict(extra="allow")
