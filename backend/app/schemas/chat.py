@@ -5,7 +5,10 @@ class ChatMessage(BaseModel):
     content: str = Field(..., description="Conteudo da mensagem")
 
 class ChatRequest(BaseModel):
-    usuario_id: int = Field(..., description="ID do usuario para buscar historico e preferencias")
+    usuario_id: int | None = Field(
+        default=None,
+        description="Opcional: ID do usuario (quando autenticado via JWT, usa o usuario do token)",
+    )
     message: str = Field(..., description="Mensagem ou pergunta atual do usuario")
     history: list[ChatMessage] = Field(default=[], description="Historico de mensagens anteriores da conversa")
 

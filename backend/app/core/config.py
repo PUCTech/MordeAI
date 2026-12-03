@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     GOOGLE_MAPS_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL_NAME: str = "gemini-3.8-flash"
+    JWT_SECRET: str = ""
+    JWT_ALGORITMO: str = "HS256"
     ENVIRONMENT: str = "development"
     PORT: int = 8000
 

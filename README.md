@@ -112,6 +112,7 @@ O banco de dados relacional e composto pelas seguintes entidades principais:
    DATABASE_URL=postgresql://usuario:sua_senha@host:5432/postgres
    GOOGLE_MAPS_API_KEY=sua_chave_aqui
    GEMINI_API_KEY=sua_chave_gemini_aqui
+   JWT_SECRET=sua_chave_jwt_secreta_aqui
    ```
 
 5. Inicie o servidor de desenvolvimento:

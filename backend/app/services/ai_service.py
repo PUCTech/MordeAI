@@ -6,6 +6,7 @@ from google.genai import types
 from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.config import settings
 from app.models.models import Usuario, Restaurante, Review, Visita, Favorito
+from app.services.restaurant_search import search_restaurants_in_db
 
 logger = logging.getLogger(__name__)
 
@@ -91,14 +92,22 @@ def get_user_gastronomic_profile(usuario_id: int, db: Session) -> dict[str, Any]
     }
 
 
-def get_available_restaurants(db: Session, limit: int = 30) -> list[dict[str, Any]]:
-    """Busca restaurantes cadastrados no banco para o catalogo de sugestoes da IA."""
-    restaurantes = (
-        db.query(Restaurante)
-        .options(selectinload(Restaurante.tags))
-        .order_by(Restaurante.NotaGoogle.desc().nullslast(), Restaurante.RestauranteID.asc())
-        .limit(limit)
-        .all()
+def get_available_restaurants(
+    db: Session,
+    query_text: str | None = None,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """
+    Busca restaurantes cadastrados no banco para o catalogo da IA,
+    priorizando correspondencias com a mensagem do usuario (cidade, bairro, nome ou tags)
+    e completando com os mais bem avaliados.
+    """
+    restaurantes = search_restaurants_in_db(
+        db=db,
+        query_text=query_text,
+        limit=limit,
+        require_all_keywords=False,
+        fill_with_top_rated=True,
     )
     catalog = []
     for r in restaurantes:
@@ -126,8 +135,15 @@ async def generate_chat_recommendation(
     """
     client = _get_gemini_client()
 
+    history_text = " ".join(
+        msg.get("content", "")
+        for msg in (conversation_history or [])[-2:]
+        if msg.get("role") == "user"
+    )
+    search_context = f"{history_text} {user_message}".strip()
+
     profile = get_user_gastronomic_profile(usuario_id, db)
-    catalog = get_available_restaurants(db)
+    catalog = get_available_restaurants(db, query_text=search_context, limit=30)
     user_name = profile["usuario"]["Nome"]
 
     system_instruction = f"""
