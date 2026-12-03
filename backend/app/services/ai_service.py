@@ -5,7 +5,7 @@ import re
 from typing import Any
 from google import genai
 from google.genai import types
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload
 from app.core.config import settings
 from app.models.models import Usuario, Restaurante, Review, Visita, Favorito
 from app.services.restaurant_search import search_restaurants_in_db
