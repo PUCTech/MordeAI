@@ -11,6 +11,22 @@ logger = logging.getLogger(__name__)
 
 GOOGLE_PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
 
+def make_location_bias(
+    latitude: float,
+    longitude: float,
+    radius: float = 30000.0,
+) -> dict[str, Any]:
+    """Cria um payload locationBias circular para a Google Places API (New)."""
+    return {
+        "circle": {
+            "center": {"latitude": latitude, "longitude": longitude},
+            "radius": radius,
+        }
+    }
+
+
+SAO_PAULO_LOCATION_BIAS: dict[str, Any] = make_location_bias(-23.5505, -46.6333)
+
 FIELD_MASK = (
     "places.id,"
     "places.displayName,"
@@ -22,6 +38,8 @@ FIELD_MASK = (
     "places.types,"
     "places.regularOpeningHours"
 )
+
+PAGINATED_FIELD_MASK = f"{FIELD_MASK},nextPageToken"
 
 IGNORED_TYPES = {
     "point_of_interest",
@@ -143,6 +161,55 @@ async def search_places(
             min_rating=min_rating,
         )
         return data.get("places", [])
+
+
+async def search_places_paginated(
+    query: str,
+    max_pages: int = 2,
+    page_size: int = 20,
+    location_bias: dict[str, Any] | None = None,
+    included_type: str | None = "restaurant",
+    min_rating: float | None = None,
+    page_delay: float = 0.0,
+    client: httpx.AsyncClient | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Busca restaurantes com suporte a paginacao (nextPageToken) na Google Places API (New).
+    A API retorna no maximo 20 itens por pagina e ate 60 itens por consulta (3 paginas).
+    """
+
+    async def _run(http_client: httpx.AsyncClient) -> list[dict[str, Any]]:
+        all_places: list[dict[str, Any]] = []
+        page_token: str | None = None
+
+        for page in range(max_pages):
+            if page > 0 and page_delay > 0:
+                await asyncio.sleep(page_delay)
+
+            data = await _post_text_search_with_retry(
+                client=http_client,
+                query=query,
+                max_results=page_size,
+                page_token=page_token,
+                location_bias=location_bias,
+                included_type=included_type,
+                min_rating=min_rating,
+                field_mask=PAGINATED_FIELD_MASK,
+            )
+            places = data.get("places", [])
+            all_places.extend(places)
+
+            page_token = data.get("nextPageToken")
+            if not page_token or not places:
+                break
+
+        return all_places
+
+    if client is not None:
+        return await _run(client)
+
+    async with httpx.AsyncClient(timeout=15.0) as owned_client:
+        return await _run(owned_client)
 
 
 def _parse_time(hour: int | None, minute: int | None) -> time | None:
