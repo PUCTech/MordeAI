@@ -1,4 +1,5 @@
 import logging
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -64,6 +65,17 @@ async def search_and_sync_places(
             if not db_matches:
                 raise HTTPException(status_code=400, detail=str(ve)) from ve
             logger.warning("Google Places indisponivel (%s); retornando resultados locais.", ve)
+        except httpx.HTTPError as he:
+            if not db_matches:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Falha ao consultar Google Places API: {he}",
+                ) from he
+            logger.warning(
+                "Erro na Google Places API (%s); retornando %d resultado(s) do banco.",
+                he,
+                len(db_matches),
+            )
 
         saved = sync_places_with_db(raw_places, db) if raw_places else []
 

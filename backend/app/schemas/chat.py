@@ -9,7 +9,7 @@ class ChatRequest(BaseModel):
         default=None,
         description="Opcional: ID do usuario (quando autenticado via JWT, usa o usuario do token)",
     )
-    message: str = Field(..., description="Mensagem ou pergunta atual do usuario")
+    message: str = Field(..., min_length=1, description="Mensagem ou pergunta atual do usuario")
     history: list[ChatMessage] = Field(default=[], description="Historico de mensagens anteriores da conversa")
 
 class RecommendedRestaurantSummary(BaseModel):

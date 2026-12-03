@@ -1,5 +1,7 @@
+import asyncio
 import json
 import logging
+import re
 from typing import Any
 from google import genai
 from google.genai import types
@@ -203,24 +205,27 @@ Se nenhum restaurante do catalogo se encaixar, for saudacao inicial ou pergunta 
     )
 
     # 4. Chama a API do Gemini com fallback automatico em caso de sobrecarga temporaria (503)
-    candidate_models = [
-        GEMINI_MODEL_NAME,
-        "gemini-3.5-flash",
-        "gemini-3.1-flash-lite",
-    ]
+    candidate_models = list(
+        dict.fromkeys([
+            GEMINI_MODEL_NAME,
+            "gemini-3.5-flash",
+            "gemini-3.1-flash-lite",
+        ])
+    )
 
     response = None
     last_error = None
 
     for model_name in candidate_models:
         try:
-            response = client.models.generate_content(
+            response = await asyncio.to_thread(
+                client.models.generate_content,
                 model=model_name,
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     temperature=0.7,
-                )
+                ),
             )
             if response and response.text:
                 break
@@ -232,27 +237,40 @@ Se nenhum restaurante do catalogo se encaixar, for saudacao inicial ou pergunta 
         raise last_error or RuntimeError("Nenhum modelo Gemini respondeu.")
 
     full_text = response.text or ""
-    reply_text = full_text
-    recommended_ids = []
-    reasons = {}
+    reply_text = full_text.strip()
+    recommended_ids: list[Any] = []
+    reasons: dict[str, Any] = {}
 
-    if "```json" in full_text:
+    json_match = re.search(
+        r"```(?:json)?\s*(\{.*?\})\s*```",
+        full_text,
+        re.DOTALL | re.IGNORECASE,
+    )
+    if json_match:
         try:
-            parts = full_text.split("```json")
-            reply_text = parts[0].strip()
-            json_part = parts[1].split("```")[0].strip()
-            parsed = json.loads(json_part)
-            recommended_ids = parsed.get("recommended_ids", [])
-            reasons = parsed.get("reasons", {})
+            parsed = json.loads(json_match.group(1))
+            recommended_ids = parsed.get("recommended_ids") or []
+            reasons = parsed.get("reasons") or {}
+            reply_text = (
+                full_text[: json_match.start()] + full_text[json_match.end() :]
+            ).strip()
         except Exception as e:
             logger.warning(f"Nao foi possivel extrair JSON estruturado da resposta do Gemini: {e}")
 
     catalog_map = {r["RestauranteID"]: r for r in catalog}
     recommended_structured = []
+    seen_ids: set[int] = set()
 
-    for rid in recommended_ids:
+    for raw_rid in recommended_ids:
+        try:
+            rid = int(raw_rid)
+        except (TypeError, ValueError):
+            continue
+        if rid in seen_ids:
+            continue
         rest = catalog_map.get(rid)
         if rest:
+            seen_ids.add(rid)
             recommended_structured.append({
                 "RestauranteID": rest["RestauranteID"],
                 "Nome": rest["Nome"],

@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import jwt
 from fastapi.testclient import TestClient
 from sqlalchemy import BigInteger, create_engine
@@ -208,6 +209,32 @@ class BackendServicesTests(unittest.TestCase):
             self.assertEqual(body2["imported_count"], 0)
             self.assertEqual(len(body2["restaurants"]), 2)
 
+            # 3) Se max_results=5 e Google falhar com HTTPError, retorna os 2 do banco (fallback gracioso)
+            with patch(
+                "app.routers.places.search_places",
+                new=AsyncMock(side_effect=httpx.ConnectError("timeout")),
+            ):
+                resp3 = self.client.post(
+                    "/places/search-and-sync",
+                    json={"query": "pizza em Curitiba", "max_results": 5},
+                    headers=headers,
+                )
+            self.assertEqual(resp3.status_code, 200)
+            self.assertEqual(resp3.json()["source"], "database")
+            self.assertEqual(len(resp3.json()["restaurants"]), 2)
+
+            # 4) Se banco estiver vazio e Google falhar com HTTPError -> 502
+            with patch(
+                "app.routers.places.search_places",
+                new=AsyncMock(side_effect=httpx.ConnectError("timeout")),
+            ):
+                resp4 = self.client.post(
+                    "/places/search-and-sync",
+                    json={"query": "culinaria inexistente Manaus", "max_results": 5},
+                    headers=headers,
+                )
+            self.assertEqual(resp4.status_code, 502)
+
     def test_ai_catalog_filters_by_query_beyond_global_top_30(self):
         db = self.SessionLocal()
         try:
@@ -308,11 +335,19 @@ class BackendServicesTests(unittest.TestCase):
             )
             self.assertEqual(forbidden_chat.status_code, 403)
 
-            # Chat autenticado sem precisar passar usuario_id no body
+            # Mensagem vazia -> 422
+            empty_chat = self.client.post(
+                "/chat/recommend",
+                json={"message": ""},
+                headers=headers,
+            )
+            self.assertEqual(empty_chat.status_code, 422)
+
+            # Chat autenticado com JSON em maiusculo, IDs como string e duplicados
             fake_ai_client = SimpleNamespace(
                 models=SimpleNamespace(
                     generate_content=lambda **kwargs: SimpleNamespace(
-                        text='Recomendo o Sushi Top!\n```json\n{"recommended_ids": [1], "reasons": {"1": "Favorito"}}\n```'
+                        text='Recomendo o Sushi Top!\n```JSON\n{"recommended_ids": ["1", "1"], "reasons": {"1": "Favorito"}}\n```'
                     )
                 )
             )
@@ -327,6 +362,8 @@ class BackendServicesTests(unittest.TestCase):
                 )
 
             self.assertEqual(chat_resp.status_code, 200)
+            self.assertEqual(chat_resp.json()["reply"], "Recomendo o Sushi Top!")
+            self.assertEqual(len(chat_resp.json()["recommended_restaurants"]), 1)
             self.assertEqual(chat_resp.json()["recommended_restaurants"][0]["Nome"], "Sushi Top")
 
 
