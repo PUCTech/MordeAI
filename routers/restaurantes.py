@@ -1,15 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, func
+from sqlalchemy import select, func, and_, or_
 from sqlalchemy.orm import Session
 
 from auth import usuario_logado
 from database import get_db
 from models import Restaurante, Tag, Usuario, Horario
 from schemas import RestauranteResposta, RestauranteLista, HorarioItem
-from datetime import time
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
+
 
 router = APIRouter(prefix="/restaurantes", tags=["Restaurantes"])
 
+FUSO = ZoneInfo("America/Sao_Paulo")
 
 def para_resposta(r: Restaurante) -> RestauranteResposta:
     return RestauranteResposta(
@@ -40,6 +43,7 @@ def listar(
     tamanho: int = Query(10, ge=1, le=100),
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(usuario_logado),
+    abertoAgora: bool = False,
 ):
     consulta = select(Restaurante)
     if nome:
@@ -55,6 +59,24 @@ def listar(
         .offset((pagina - 1) * tamanho)
         .limit(tamanho)
     ).all()
+    if abertoAgora:
+        agora = datetime.now(FUSO)
+        dia = agora.isoweekday()  # 1=segunda ... 7=domingo
+        hora = agora.time().replace(second=0, microsecond=0)
+
+        no_mesmo_dia = and_(
+            Horario.HorarioDeAbertura <= Horario.HorarioDeFechamento,
+            Horario.HorarioDeAbertura <= hora,
+            hora < Horario.HorarioDeFechamento,
+        )
+        passa_da_meia_noite = and_(
+            Horario.HorarioDeAbertura > Horario.HorarioDeFechamento,
+            or_(hora >= Horario.HorarioDeAbertura, hora < Horario.HorarioDeFechamento),
+        )
+        abertos = select(Horario.RestauranteID).where(
+            Horario.DiaDaSemana == dia, or_(no_mesmo_dia, passa_da_meia_noite)
+        )
+        consulta = consulta.where(Restaurante.RestauranteID.in_(abertos))
 
     return RestauranteLista(itens=[para_resposta(r) for r in itens], total=total)
 
