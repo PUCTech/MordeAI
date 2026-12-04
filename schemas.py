@@ -52,3 +52,19 @@ class HorarioItem(BaseModel):
     diaDaSemana: int = Field(ge=1, le=7)
     abertura: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     fechamento: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+class ReviewCriar(BaseModel):
+    nota: int = Field(ge=1, le=5)
+    comentario: str | None = None
+
+
+class ReviewResposta(BaseModel):
+    id: int
+    restauranteId: int
+    nota: int
+    comentario: str | None = None
+
+
+class ReviewLista(BaseModel):
+    itens: list[ReviewResposta]
+    total: int

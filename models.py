@@ -1,5 +1,5 @@
 from datetime import datetime, date, time
-from sqlalchemy import BigInteger, String, DateTime, Date, Time, SmallInteger, Float, Numeric, ForeignKey, func
+from sqlalchemy import BigInteger, String, DateTime, Date, Time, SmallInteger, Float, Numeric, ForeignKey, func, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from decimal import Decimal
 
@@ -79,3 +79,16 @@ class Horario(Base):
     HorarioDeFechamento: Mapped[time] = mapped_column(Time)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class Review(Base):
+    __tablename__ = "Review"
+
+    ReviewID: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    RestauranteID: Mapped[int] = mapped_column(BigInteger, ForeignKey("Restaurante.RestauranteID"))
+    UsuarioID: Mapped[int] = mapped_column(BigInteger, ForeignKey("Usuario.UsuarioID"))
+    Nota: Mapped[int] = mapped_column(SmallInteger)
+    Comentario: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
