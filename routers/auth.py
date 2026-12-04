@@ -9,6 +9,7 @@ from auth import JWT_SECRET, JWT_ALGORITMO, JWT_MINUTOS, usuario_logado
 from database import get_db
 from models import Usuario
 from schemas import UsuarioRegistro, UsuarioResposta, UsuarioLogin, TokenResposta
+from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(tags=["Autenticação"])
 
@@ -29,7 +30,11 @@ def registro(dados: UsuarioRegistro, db: Session = Depends(get_db)):
         Nome=dados.nome,
     )
     db.add(novo)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Login ou nome já cadastrado")
     db.refresh(novo)
 
     return UsuarioResposta(id=novo.UsuarioID, login=novo.Login, nome=novo.Nome)
