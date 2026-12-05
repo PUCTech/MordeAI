@@ -34,8 +34,8 @@ O **MordeAI** funciona como um diario gastronomico pessoal integrado a um assist
 O projeto adota uma arquitetura em camadas com separacao clara de responsabilidades:
 
 * **Frontend:** Next.js (React), TypeScript, Tailwind CSS
-* **Backend:** Python, FastAPI, Pydantic, HTTPX
-* **Banco de Dados:** PostgreSQL hospedado no Supabase
+* **Backend:** Python, FastAPI, Pydantic, HTTPX, SQLAlchemy
+* **Banco de Dados:** PostgreSQL (via SQLAlchemy — compativel com qualquer provedor ou local)
 * **Integracao de Mapas:** Google Places API (New)
 * **Inteligencia Artificial:** Google Gemini API (recomendacoes contextuais)
 
@@ -51,7 +51,7 @@ MordeAI/
 │   │   ├── core/         # Configuracoes e variaveis de ambiente
 │   │   ├── routers/      # Endpoints da API (places, chat, etc.)
 │   │   ├── schemas/      # Modelos Pydantic de entrada e saida
-│   │   └── services/     # Regras de negocio (Google Places, IA, Supabase)
+│   │   └── services/     # Regras de negocio (Google Places, IA)
 │   ├── requirements.txt  # Dependencias Python
 │   └── test_places_sync.py
 ├── .gitignore            # Regras de exclusao do Git
@@ -60,7 +60,7 @@ MordeAI/
 
 ---
 
-## Modelo de Dados (Supabase / PostgreSQL)
+## Modelo de Dados (PostgreSQL)
 
 O banco de dados relacional e composto pelas seguintes entidades principais:
 
@@ -79,7 +79,7 @@ O banco de dados relacional e composto pelas seguintes entidades principais:
 ### Pre-requisitos
 * Python 3.10 ou superior
 * Node.js 18 ou superior
-* Conta no Supabase com banco configurado
+* Banco de dados PostgreSQL configurado
 * Chave de API do Google Cloud (Places API New)
 
 ---
@@ -109,10 +109,10 @@ O banco de dados relacional e composto pelas seguintes entidades principais:
 
 4. Configure o arquivo `.env` com base no `.env.example`:
    ```env
+   DATABASE_URL=postgresql://usuario:sua_senha@host:5432/postgres
    GOOGLE_MAPS_API_KEY=sua_chave_aqui
-   SUPABASE_URL=https://seu-projeto.supabase.co
-   SUPABASE_KEY=sua_chave_aqui
    GEMINI_API_KEY=sua_chave_gemini_aqui
+   JWT_SECRET=sua_chave_jwt_secreta_aqui
    ```
 
 5. Inicie o servidor de desenvolvimento:
