@@ -1,11 +1,13 @@
 import logging
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.auth import usuario_logado
 from app.core.database import get_db
 from app.models.models import Restaurante, Usuario
+from app.routers.restaurantes import para_resposta
 from app.schemas.places import PlacesSearchRequest
 from app.services.google_places import search_places, sync_places_with_db
 from app.services.restaurant_search import search_restaurants_in_db
@@ -16,18 +18,8 @@ router = APIRouter(prefix="/places", tags=["Google Places & Restaurantes"])
 
 
 def _serialize_restaurante(r: Restaurante) -> dict:
-    """Serializa no mesmo contrato de RestauranteResposta usado em backend-auth."""
-    return {
-        "id": r.RestauranteID,
-        "nome": r.Nome,
-        "endereco": r.Endereço,
-        "telefone": r.Telefone,
-        "latitude": r.Latitude,
-        "longitude": r.Longitude,
-        "notaGoogle": float(r.NotaGoogle) if r.NotaGoogle is not None else None,
-        "googlePlacesId": r.GooglePlacesID,
-        "tags": [t.NomeTag for t in r.tags if t.NomeTag],
-    }
+    """Serializa no mesmo contrato de RestauranteResposta usado em restaurantes."""
+    return para_resposta(r).model_dump()
 
 
 @router.post("/search-and-sync")
@@ -78,6 +70,13 @@ async def search_and_sync_places(
             )
 
         saved = sync_places_with_db(raw_places, db) if raw_places else []
+        if saved:
+            saved_ids = [r.RestauranteID for r in saved]
+            saved = db.scalars(
+                select(Restaurante)
+                .options(selectinload(Restaurante.tags))
+                .where(Restaurante.RestauranteID.in_(saved_ids))
+            ).all()
 
         combined: dict[int, Restaurante] = {r.RestauranteID: r for r in db_matches}
         for r in saved:

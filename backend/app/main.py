@@ -39,6 +39,7 @@ app.include_router(favoritos.router)
 app.include_router(review.router)
 app.include_router(places.router)
 app.include_router(chat.router)
+app.include_router(chat.recomendacoes_router)
 
 
 @app.get("/")

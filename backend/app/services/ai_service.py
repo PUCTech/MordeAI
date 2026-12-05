@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import re
 from typing import Any
 from google import genai
@@ -94,15 +95,31 @@ def get_user_gastronomic_profile(usuario_id: int, db: Session) -> dict[str, Any]
     }
 
 
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Calcula distancia aproximada em quilometros entre duas coordenadas."""
+    raio_terra_km = 6371.0
+    d_lat = math.radians(lat2 - lat1)
+    d_lon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_lat / 2) ** 2
+        + math.cos(math.radians(lat1))
+        * math.cos(math.radians(lat2))
+        * math.sin(d_lon / 2) ** 2
+    )
+    return 2 * raio_terra_km * math.asin(math.sqrt(a))
+
+
 def get_available_restaurants(
     db: Session,
     query_text: str | None = None,
     limit: int = 30,
+    latitude: float | None = None,
+    longitude: float | None = None,
 ) -> list[dict[str, Any]]:
     """
     Busca restaurantes cadastrados no banco para o catalogo da IA,
     priorizando correspondencias com a mensagem do usuario (cidade, bairro, nome ou tags)
-    e completando com os mais bem avaliados.
+    e completando com os mais bem avaliados (e mais proximos quando houver coordenadas).
     """
     restaurantes = search_restaurants_in_db(
         db=db,
@@ -111,17 +128,27 @@ def get_available_restaurants(
         require_all_keywords=False,
         fill_with_top_rated=True,
     )
+    has_coords = latitude is not None and longitude is not None
     catalog = []
     for r in restaurantes:
         tags = [t.NomeTag for t in r.tags if t.NomeTag]
-        catalog.append({
+        item: dict[str, Any] = {
             "RestauranteID": r.RestauranteID,
             "Nome": r.Nome,
             "Endereco": r.Endereço,
             "Telefone": r.Telefone,
             "NotaGoogle": float(r.NotaGoogle) if r.NotaGoogle is not None else None,
             "Tags": tags,
-        })
+        }
+        if has_coords and r.Latitude is not None and r.Longitude is not None:
+            item["DistanciaKm"] = round(
+                _haversine_km(latitude, longitude, r.Latitude, r.Longitude), 2
+            )
+        catalog.append(item)
+
+    if has_coords:
+        catalog.sort(key=lambda item: item.get("DistanciaKm", float("inf")))
+
     return catalog
 
 
@@ -129,11 +156,13 @@ async def generate_chat_recommendation(
     usuario_id: int,
     user_message: str,
     db: Session,
-    conversation_history: list[dict[str, str]] | None = None
+    conversation_history: list[dict[str, str]] | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
 ) -> dict[str, Any]:
     """
     Gera recomendacao gastronomica inteligente usando Google Gemini e SQLAlchemy,
-    contextualizada com o perfil do usuario.
+    contextualizada com o perfil do usuario e opcionalmente com sua localizacao.
     """
     client = _get_gemini_client()
 
@@ -145,8 +174,19 @@ async def generate_chat_recommendation(
     search_context = f"{history_text} {user_message}".strip()
 
     profile = get_user_gastronomic_profile(usuario_id, db)
-    catalog = get_available_restaurants(db, query_text=search_context, limit=30)
+    catalog = get_available_restaurants(
+        db,
+        query_text=search_context,
+        limit=30,
+        latitude=latitude,
+        longitude=longitude,
+    )
     user_name = profile["usuario"]["Nome"]
+    location_context = (
+        f"\n- Localizacao atual do usuario: latitude={latitude}, longitude={longitude}"
+        if latitude is not None and longitude is not None
+        else ""
+    )
 
     system_instruction = f"""
 Voce e o Concierge Gastronomico Inteligente do MordeAI, um diario gastronomico pessoal.
@@ -157,7 +197,7 @@ PERFIL DO USUARIO:
 - Restaurantes Favoritos: {json.dumps(profile['favoritos'], default=str, ensure_ascii=False)}
 - Lugares que visitou e AVALIOU BEM (Nota >= 4): {json.dumps(profile['reviews_positivas'], default=str, ensure_ascii=False)}
 - Lugares que NAO gostou muito (Nota <= 2): {json.dumps(profile['reviews_negativas'], default=str, ensure_ascii=False)}
-- Total de visitas registradas: {len(profile['visitas'])}
+- Total de visitas registradas: {len(profile['visitas'])}{location_context}
 
 RESTAURANTES DISPONIVEIS NO MORDEAI:
 {json.dumps(catalog, default=str, ensure_ascii=False)}

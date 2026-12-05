@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import usuario_logado
@@ -26,7 +27,10 @@ def favoritar(
     ).first()
     if existente is None:  # idempotente: favoritar de novo não duplica
         db.add(Favorito(UsuarioID=usuario.UsuarioID, RestauranteID=restaurante_id))
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
     return FavoritoResposta(restauranteId=restaurante_id)
 
 
@@ -36,6 +40,8 @@ def desfavoritar(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(usuario_logado),
 ):
+    if db.get(Restaurante, restaurante_id) is None:
+        raise HTTPException(status_code=404, detail="Restaurante não encontrado")
     existente = db.scalars(
         select(Favorito).where(
             Favorito.UsuarioID == usuario.UsuarioID,

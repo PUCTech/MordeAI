@@ -1,5 +1,5 @@
 from datetime import date
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class UsuarioRegistro(BaseModel):
@@ -23,6 +23,45 @@ class TokenResposta(BaseModel):
     token: str
 
 
+class RestaurantePayload(BaseModel):
+    nome: str = Field(min_length=1)
+    endereco: str = Field(min_length=1)
+    tags: list[str] = Field(default_factory=list)
+    telefone: str | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    notaGoogle: float | None = Field(default=None, ge=0, le=5)
+    googlePlacesId: str | None = None
+
+    @field_validator("nome", "endereco")
+    @classmethod
+    def _nao_vazio(cls, valor: str) -> str:
+        limpo = valor.strip()
+        if not limpo:
+            raise ValueError("Campo obrigatório não pode ser vazio")
+        return limpo
+
+    @field_validator("tags")
+    @classmethod
+    def _normalizar_tags(cls, tags: list[str]) -> list[str]:
+        resultado: list[str] = []
+        vistas: set[str] = set()
+        for tag in tags:
+            limpa = tag.strip()
+            if limpa and limpa.lower() not in vistas:
+                vistas.add(limpa.lower())
+                resultado.append(limpa)
+        return resultado
+
+
+class RestauranteCriar(RestaurantePayload):
+    pass
+
+
+class RestauranteAtualizar(RestaurantePayload):
+    pass
+
+
 class RestauranteResposta(BaseModel):
     id: int
     nome: str
@@ -43,12 +82,14 @@ class RestauranteLista(BaseModel):
 class VisitaCriar(BaseModel):
     restauranteId: int
     dataVisita: date
+    preco: float | None = Field(default=None, ge=0)
 
 
 class VisitaResposta(BaseModel):
     id: int
     restauranteId: int
     dataVisita: date
+    preco: float | None = None
 
 
 class FavoritoResposta(BaseModel):

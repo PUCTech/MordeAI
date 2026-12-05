@@ -151,6 +151,17 @@ def _parse_time(hour: int | None, minute: int | None) -> time | None:
     return time(hour=hour, minute=minute or 0)
 
 
+def _google_day_to_iso_weekday(day: int | None) -> int | None:
+    """Converte dia da semana da Google Places API (0=domingo..6=sabado) para contrato ISO (1=segunda..7=domingo)."""
+    if day is None:
+        return None
+    if day == 0:
+        return 7
+    if 1 <= day <= 6:
+        return day
+    return None
+
+
 def _extract_tags(place: dict[str, Any]) -> list[str]:
     seen_lower: set[str] = set()
     result: list[str] = []
@@ -279,7 +290,7 @@ def sync_places_with_db(places: list[dict[str, Any]], db: Session) -> list[Resta
         for period in periods:
             open_info = period.get("open") or {}
             close_info = period.get("close") or {}
-            dia_semana = open_info.get("day")
+            dia_semana = _google_day_to_iso_weekday(open_info.get("day"))
 
             if dia_semana is not None:
                 horario_abertura = _parse_time(open_info.get("hour"), open_info.get("minute"))

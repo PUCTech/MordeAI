@@ -1,14 +1,22 @@
 from datetime import datetime, time
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.auth import usuario_logado
 from app.core.database import get_db
 from app.models.models import HorarioDeFuncionamento, Restaurante, Tags, Usuario
-from app.schemas.schemas import HorarioItem, RestauranteLista, RestauranteResposta
+from app.schemas.schemas import (
+    HorarioItem,
+    RestauranteAtualizar,
+    RestauranteCriar,
+    RestauranteLista,
+    RestauranteResposta,
+)
 
 router = APIRouter(prefix="/restaurantes", tags=["Restaurantes"])
 
@@ -30,10 +38,52 @@ def para_resposta(r: Restaurante) -> RestauranteResposta:
 
 
 def buscar_ou_404(db: Session, restaurante_id: int) -> Restaurante:
-    r = db.get(Restaurante, restaurante_id)
+    r = db.scalars(
+        select(Restaurante)
+        .options(selectinload(Restaurante.tags))
+        .where(Restaurante.RestauranteID == restaurante_id)
+    ).first()
     if r is None:
         raise HTTPException(status_code=404, detail="Restaurante não encontrado")
     return r
+
+
+# Decisao #3 do contrato: como Usuario nao possui perfil de admin, qualquer usuario autenticado gerencia restaurantes.
+@router.post("", status_code=201, response_model=RestauranteResposta)
+def criar(
+    dados: RestauranteCriar,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_logado),
+):
+    google_places_id = (dados.googlePlacesId or "").strip() or f"manual-{uuid4()}"
+    if dados.googlePlacesId and dados.googlePlacesId.strip():
+        existente = db.scalars(
+            select(Restaurante).where(Restaurante.GooglePlacesID == google_places_id)
+        ).first()
+        if existente is not None:
+            raise HTTPException(
+                status_code=409, detail="Restaurante com este googlePlacesId já existe"
+            )
+
+    r = Restaurante(
+        Nome=dados.nome,
+        Endereço=dados.endereco,
+        Telefone=dados.telefone,
+        Latitude=dados.latitude,
+        Longitude=dados.longitude,
+        NotaGoogle=dados.notaGoogle,
+        GooglePlacesID=google_places_id,
+        tags=[Tags(NomeTag=tag) for tag in dados.tags],
+    )
+    db.add(r)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Restaurante com este googlePlacesId já existe"
+        )
+    return para_resposta(buscar_ou_404(db, r.RestauranteID))
 
 
 @router.get("", response_model=RestauranteLista)
@@ -57,29 +107,34 @@ def listar(
     if abertoAgora:
         agora = datetime.now(FUSO)
         dia = agora.isoweekday()  # 1=segunda ... 7=domingo
+        dia_anterior = 7 if dia == 1 else dia - 1
         hora = agora.time().replace(second=0, microsecond=0)
 
         no_mesmo_dia = and_(
+            HorarioDeFuncionamento.DiaDaSemana == dia,
             HorarioDeFuncionamento.HorarioDeAbertura <= HorarioDeFuncionamento.HorarioDeFechamento,
             HorarioDeFuncionamento.HorarioDeAbertura <= hora,
             hora < HorarioDeFuncionamento.HorarioDeFechamento,
         )
-        passa_da_meia_noite = and_(
+        vira_meia_noite_hoje = and_(
+            HorarioDeFuncionamento.DiaDaSemana == dia,
             HorarioDeFuncionamento.HorarioDeAbertura > HorarioDeFuncionamento.HorarioDeFechamento,
-            or_(
-                hora >= HorarioDeFuncionamento.HorarioDeAbertura,
-                hora < HorarioDeFuncionamento.HorarioDeFechamento,
-            ),
+            hora >= HorarioDeFuncionamento.HorarioDeAbertura,
+        )
+        vira_meia_noite_ontem = and_(
+            HorarioDeFuncionamento.DiaDaSemana == dia_anterior,
+            HorarioDeFuncionamento.HorarioDeAbertura > HorarioDeFuncionamento.HorarioDeFechamento,
+            hora < HorarioDeFuncionamento.HorarioDeFechamento,
         )
         abertos = select(HorarioDeFuncionamento.RestauranteID).where(
-            HorarioDeFuncionamento.DiaDaSemana == dia,
-            or_(no_mesmo_dia, passa_da_meia_noite),
+            or_(no_mesmo_dia, vira_meia_noite_hoje, vira_meia_noite_ontem)
         )
         consulta = consulta.where(Restaurante.RestauranteID.in_(abertos))
 
     total = db.scalar(select(func.count()).select_from(consulta.subquery()))
     itens = db.scalars(
-        consulta.order_by(Restaurante.RestauranteID)
+        consulta.options(selectinload(Restaurante.tags))
+        .order_by(Restaurante.RestauranteID)
         .offset((pagina - 1) * tamanho)
         .limit(tamanho)
     ).all()
@@ -94,6 +149,59 @@ def detalhe(
     usuario: Usuario = Depends(usuario_logado),
 ):
     return para_resposta(buscar_ou_404(db, restaurante_id))
+
+
+@router.put("/{restaurante_id}", response_model=RestauranteResposta)
+def atualizar(
+    restaurante_id: int,
+    dados: RestauranteAtualizar,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_logado),
+):
+    r = buscar_ou_404(db, restaurante_id)
+
+    novo_google_id = (dados.googlePlacesId or "").strip()
+    if novo_google_id and novo_google_id != r.GooglePlacesID:
+        conflito = db.scalars(
+            select(Restaurante).where(
+                Restaurante.GooglePlacesID == novo_google_id,
+                Restaurante.RestauranteID != restaurante_id,
+            )
+        ).first()
+        if conflito is not None:
+            raise HTTPException(
+                status_code=409, detail="Restaurante com este googlePlacesId já existe"
+            )
+        r.GooglePlacesID = novo_google_id
+
+    r.Nome = dados.nome
+    r.Endereço = dados.endereco
+    r.Telefone = dados.telefone
+    r.Latitude = dados.latitude
+    r.Longitude = dados.longitude
+    r.NotaGoogle = dados.notaGoogle
+    r.tags = [Tags(NomeTag=tag) for tag in dados.tags]
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Restaurante com este googlePlacesId já existe"
+        )
+    return para_resposta(buscar_ou_404(db, restaurante_id))
+
+
+@router.delete("/{restaurante_id}", status_code=204)
+def remover(
+    restaurante_id: int,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_logado),
+):
+    r = buscar_ou_404(db, restaurante_id)
+    db.delete(r)
+    db.commit()
+    return Response(status_code=204)
 
 
 def para_horario(h: HorarioDeFuncionamento) -> HorarioItem:
