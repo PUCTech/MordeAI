@@ -1,15 +1,22 @@
+from datetime import datetime, timedelta, timezone
+
 import bcrypt
 import jwt
-from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from auth import JWT_SECRET, JWT_ALGORITMO, JWT_MINUTOS, usuario_logado
-from database import get_db
-from models import Usuario
-from schemas import UsuarioRegistro, UsuarioResposta, UsuarioLogin, TokenResposta
-from sqlalchemy.exc import IntegrityError
+from app.core.auth import usuario_logado
+from app.core.config import settings
+from app.core.database import get_db
+from app.models.models import Usuario
+from app.schemas.schemas import (
+    TokenResposta,
+    UsuarioLogin,
+    UsuarioRegistro,
+    UsuarioResposta,
+)
 
 router = APIRouter(tags=["Autenticação"])
 
@@ -42,6 +49,9 @@ def registro(dados: UsuarioRegistro, db: Session = Depends(get_db)):
 
 @router.post("/auth/login", response_model=TokenResposta)
 def login(dados: UsuarioLogin, db: Session = Depends(get_db)):
+    if not settings.JWT_SECRET:
+        raise HTTPException(status_code=500, detail="JWT_SECRET não configurado")
+
     usuario = db.scalars(
         select(Usuario).where(Usuario.Login == dados.login)
     ).first()
@@ -53,9 +63,9 @@ def login(dados: UsuarioLogin, db: Session = Depends(get_db)):
 
     payload = {
         "sub": str(usuario.UsuarioID),
-        "exp": datetime.now(timezone.utc) + timedelta(minutes=JWT_MINUTOS),
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=settings.JWT_MINUTOS),
     }
-    token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITMO)
+    token = jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITMO)
 
     return TokenResposta(token=token)
 

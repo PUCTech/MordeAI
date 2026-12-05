@@ -61,6 +61,14 @@ class Restaurante(Base):
     created_at = Column(DateTime, default=_utc_now_naive)
 
     @property
+    def Endereco(self):
+        return self.Endereço
+
+    @Endereco.setter
+    def Endereco(self, val):
+        self.Endereço = val
+
+    @property
     def GooglePlaceID(self):
         return self.GooglePlacesID
 
@@ -180,3 +188,7 @@ class Favorito(Base):
 
     restaurante = relationship("Restaurante", back_populates="favoritos")
     usuario = relationship("Usuario", back_populates="favoritos")
+
+
+Tag = Tags
+Horario = HorarioDeFuncionamento

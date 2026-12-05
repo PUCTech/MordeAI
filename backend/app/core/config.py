@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     GEMINI_MODEL_NAME: str = "gemini-3.8-flash"
     JWT_SECRET: str = ""
     JWT_ALGORITMO: str = "HS256"
+    JWT_MINUTOS: int = 60
+    CORS_ORIGINS: str = "*"
     ENVIRONMENT: str = "development"
     PORT: int = 8000
 

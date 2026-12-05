@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 CODIGOS_ERRO = {
@@ -9,11 +9,12 @@ CODIGOS_ERRO = {
     403: "ACESSO_NEGADO",
     404: "NAO_ENCONTRADO",
     409: "CONFLITO",
+    422: "DADOS_INVALIDOS",
     500: "ERRO_INTERNO",
 }
 
 
-def registrar_handlers(app: FastAPI):
+def registrar_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def tratar_http_exception(request: Request, exc: StarletteHTTPException):
         return JSONResponse(
@@ -32,9 +33,9 @@ def registrar_handlers(app: FastAPI):
             for e in exc.errors()
         ]
         return JSONResponse(
-            status_code=400,
+            status_code=422,
             content={
-                "codigo": CODIGOS_ERRO[400],
+                "codigo": CODIGOS_ERRO[422],
                 "mensagem": "Dados inválidos",
                 "detalhes": detalhes,
             },
