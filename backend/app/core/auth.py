@@ -35,3 +35,20 @@ def usuario_logado(
         raise erro
 
     return usuario
+
+
+def eh_admin(usuario: Usuario) -> bool:
+    """Retorna True se o usuario possui permissao de administrador."""
+    return bool(getattr(usuario, "IsAdmin", False)) or (
+        usuario.Login.strip().lower() in settings.admin_logins_set
+    )
+
+
+def usuario_admin(usuario: Usuario = Depends(usuario_logado)) -> Usuario:
+    """Garante que o usuario autenticado e administrador."""
+    if not eh_admin(usuario):
+        raise HTTPException(
+            status_code=403,
+            detail="Apenas administradores podem gerenciar restaurantes e horários",
+        )
+    return usuario

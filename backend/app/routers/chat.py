@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -12,6 +14,7 @@ from app.schemas.chat import (
 )
 from app.services.ai_service import generate_chat_recommendation, get_user_gastronomic_profile
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["Assistente de IA & Recomendacoes"])
 recomendacoes_router = APIRouter(tags=["Assistente de IA & Recomendacoes"])
 
@@ -52,8 +55,12 @@ async def chat_recommendation(
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Erro ao processar recomendacao com IA: {str(e)}")
+    except Exception:
+        logger.exception("Erro ao processar recomendacao com IA")
+        raise HTTPException(
+            status_code=500,
+            detail="Não foi possível processar a recomendação com a IA no momento.",
+        )
 
 
 @router.get("/profile")
@@ -64,8 +71,12 @@ def current_user_gastronomic_profile(
     """Retorna o perfil gastronomico do usuario autenticado via JWT."""
     try:
         return get_user_gastronomic_profile(usuario.UsuarioID, db)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Erro ao buscar perfil gastronomico: {str(e)}")
+    except Exception:
+        logger.exception("Erro ao buscar perfil gastronomico do usuario %s", usuario.UsuarioID)
+        raise HTTPException(
+            status_code=500,
+            detail="Não foi possível carregar seu perfil gastronômico no momento.",
+        )
 
 
 @router.get("/profile/{usuario_id}")
@@ -79,8 +90,12 @@ def user_gastronomic_profile(
         raise HTTPException(status_code=403, detail="Acesso negado ao perfil de outro usuario.")
     try:
         return get_user_gastronomic_profile(usuario.UsuarioID, db)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Erro ao buscar perfil gastronomico: {str(e)}")
+    except Exception:
+        logger.exception("Erro ao buscar perfil gastronomico do usuario %s", usuario.UsuarioID)
+        raise HTTPException(
+            status_code=500,
+            detail="Não foi possível carregar seu perfil gastronômico no momento.",
+        )
 
 
 @recomendacoes_router.post("/recomendacoes", response_model=list[RecomendacaoItem])
@@ -109,7 +124,9 @@ async def recomendar(
         ]
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
-    except Exception as e:
+    except Exception:
+        logger.exception("Erro ao processar recomendacao com IA")
         raise HTTPException(
-            status_code=500, detail=f"Erro ao processar recomendacao com IA: {str(e)}"
+            status_code=500,
+            detail="Não foi possível processar a recomendação com a IA no momento.",
         )

@@ -7,7 +7,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.auth import usuario_logado
+from app.core.auth import usuario_admin, usuario_logado
 from app.core.database import get_db
 from app.models.models import HorarioDeFuncionamento, Restaurante, Tags, Usuario
 from app.schemas.schemas import (
@@ -16,6 +16,7 @@ from app.schemas.schemas import (
     RestauranteCriar,
     RestauranteLista,
     RestauranteResposta,
+    TagContagem,
 )
 
 router = APIRouter(prefix="/restaurantes", tags=["Restaurantes"])
@@ -48,12 +49,13 @@ def buscar_ou_404(db: Session, restaurante_id: int) -> Restaurante:
     return r
 
 
-# Decisao #3 do contrato: como Usuario nao possui perfil de admin, qualquer usuario autenticado gerencia restaurantes.
+# Apenas administradores podem cadastrar manualmente, editar ou excluir restaurantes e horarios.
+# Usuarios comuns adicionam restaurantes apenas pela busca/sincronizacao do catalogo (/places/search-and-sync).
 @router.post("", status_code=201, response_model=RestauranteResposta)
 def criar(
     dados: RestauranteCriar,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(usuario_logado),
+    usuario: Usuario = Depends(usuario_admin),
 ):
     google_places_id = (dados.googlePlacesId or "").strip() or f"manual-{uuid4()}"
     if dados.googlePlacesId and dados.googlePlacesId.strip():
@@ -142,6 +144,20 @@ def listar(
     return RestauranteLista(itens=[para_resposta(r) for r in itens], total=total)
 
 
+@router.get("/tags", response_model=list[TagContagem])
+def listar_tags(
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_logado),
+):
+    """Lista todas as tags do catalogo ordenadas por frequencia e nome."""
+    linhas = db.execute(
+        select(Tags.NomeTag, func.count(func.distinct(Tags.RestauranteID)).label("qtd"))
+        .group_by(Tags.NomeTag)
+        .order_by(func.count(func.distinct(Tags.RestauranteID)).desc(), Tags.NomeTag.asc())
+    ).all()
+    return [TagContagem(nome=nome, quantidade=qtd) for nome, qtd in linhas if nome]
+
+
 @router.get("/{restaurante_id}", response_model=RestauranteResposta)
 def detalhe(
     restaurante_id: int,
@@ -156,7 +172,7 @@ def atualizar(
     restaurante_id: int,
     dados: RestauranteAtualizar,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(usuario_logado),
+    usuario: Usuario = Depends(usuario_admin),
 ):
     r = buscar_ou_404(db, restaurante_id)
 
@@ -196,7 +212,7 @@ def atualizar(
 def remover(
     restaurante_id: int,
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(usuario_logado),
+    usuario: Usuario = Depends(usuario_admin),
 ):
     r = buscar_ou_404(db, restaurante_id)
     db.delete(r)
@@ -232,7 +248,7 @@ def substituir_horarios(
     restaurante_id: int,
     itens: list[HorarioItem],
     db: Session = Depends(get_db),
-    usuario: Usuario = Depends(usuario_logado),
+    usuario: Usuario = Depends(usuario_admin),
 ):
     buscar_ou_404(db, restaurante_id)
     for item in itens:

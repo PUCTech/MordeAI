@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import settings
 from app.core.database import Base, get_db
 from app.main import app
-from app.models.models import Restaurante, Tags
+from app.models.models import Restaurante, Tags, Usuario
 
 
 @compiles(BigInteger, "sqlite")
@@ -83,6 +83,7 @@ class UnifiedAuthAndCrudTests(unittest.TestCase):
             me = self.client.get("/usuarios/me", headers=headers)
             self.assertEqual(me.status_code, 200)
             self.assertEqual(me.json()["nome"], "User")
+            self.assertFalse(me.json()["isAdmin"])
 
             # Restaurantes
             lista = self.client.get("/restaurantes?tag=italiana", headers=headers)
@@ -90,7 +91,25 @@ class UnifiedAuthAndCrudTests(unittest.TestCase):
             self.assertEqual(lista.json()["total"], 1)
             self.assertEqual(lista.json()["itens"][0]["nome"], "Cantina Unificada")
 
-            # Horarios
+            # Horarios: usuario comum bloqueado (403); admin permitido (200)
+            horarios_comum = self.client.put(
+                f"/restaurantes/{self.restaurante_id}/horarios",
+                json=[{"diaDaSemana": 1, "abertura": "11:00", "fechamento": "22:00"}],
+                headers=headers,
+            )
+            self.assertEqual(horarios_comum.status_code, 403)
+
+            db = self.SessionLocal()
+            try:
+                user_db = db.query(Usuario).filter(Usuario.Login == "user@mordeai.com").one()
+                user_db.IsAdmin = True
+                db.commit()
+            finally:
+                db.close()
+
+            me_admin = self.client.get("/usuarios/me", headers=headers)
+            self.assertTrue(me_admin.json()["isAdmin"])
+
             horarios = self.client.put(
                 f"/restaurantes/{self.restaurante_id}/horarios",
                 json=[{"diaDaSemana": 1, "abertura": "11:00", "fechamento": "22:00"}],

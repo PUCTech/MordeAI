@@ -4,7 +4,8 @@ CREATE TABLE IF NOT EXISTS public."Usuario" (
   "UsuarioID" bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
   "Login" character varying NOT NULL UNIQUE,
   "Senha" character varying NOT NULL,
-  "Nome" character varying NOT NULL UNIQUE,
+  "Nome" character varying NOT NULL,
+  "IsAdmin" boolean NOT NULL DEFAULT false,
   created_at timestamp with time zone NOT NULL DEFAULT now(),
   CONSTRAINT "Usuario_pkey" PRIMARY KEY ("UsuarioID")
 );
@@ -83,6 +84,12 @@ CREATE TABLE IF NOT EXISTS public."Tags" (
 -- Ajustes idempotentes para bancos ja provisionados
 ALTER TABLE IF EXISTS public."Visita"
   ADD COLUMN IF NOT EXISTS "ValorGasto" numeric(10, 2);
+
+ALTER TABLE IF EXISTS public."Usuario"
+  ADD COLUMN IF NOT EXISTS "IsAdmin" boolean NOT NULL DEFAULT false;
+
+ALTER TABLE IF EXISTS public."Usuario"
+  DROP CONSTRAINT IF EXISTS "Usuario_Nome_key";
 
 DO $$
 BEGIN

@@ -29,6 +29,20 @@ IGNORED_TYPES = {
     "food",
     "restaurant",
     "store",
+    "meal_takeaway",
+    "meal_delivery",
+    "delivery",
+    "takeout",
+    "food_store",
+    "wholesaler",
+    "market",
+    "supermarket",
+    "grocery_store",
+    "convenience_store",
+    "liquor_store",
+    "shopping_mall",
+    "tourist_attraction",
+    "department_store",
 }
 
 

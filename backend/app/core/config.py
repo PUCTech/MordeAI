@@ -12,8 +12,18 @@ class Settings(BaseSettings):
     JWT_ALGORITMO: str = "HS256"
     JWT_MINUTOS: int = 60
     CORS_ORIGINS: str = "*"
+    ADMIN_LOGINS: str = ""
     ENVIRONMENT: str = "development"
     PORT: int = 8000
+
+    @property
+    def admin_logins_set(self) -> set[str]:
+        """Retorna os logins configurados como administradores via ambiente."""
+        return {
+            item.strip().lower()
+            for item in self.ADMIN_LOGINS.split(",")
+            if item.strip()
+        }
 
     @property
     def sqlalchemy_database_url(self) -> str:
