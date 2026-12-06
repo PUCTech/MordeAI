@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import settings
 from app.core.database import Base, get_db
 from app.main import app
-from app.models.models import HorarioDeFuncionamento, Restaurante, Tags
+from app.models.models import HorarioDeFuncionamento, Restaurante, Tags, Usuario
 from app.services.ai_service import get_available_restaurants
 
 
@@ -46,13 +46,29 @@ class ApiContractTests(unittest.TestCase):
         Base.metadata.drop_all(self.engine)
         self.engine.dispose()
 
-    def _register_and_login(self, login: str, nome: str, senha: str = "segredo123") -> dict[str, str]:
+    def _register_and_login(
+        self,
+        login: str,
+        nome: str,
+        senha: str = "segredo123",
+        is_admin: bool = False,
+    ) -> dict[str, str]:
         reg = self.client.post(
             "/auth/registro",
             json={"login": login, "senha": senha, "nome": nome},
         )
         self.assertEqual(reg.status_code, 201)
         self.assertNotIn("senha", reg.json())
+        self.assertFalse(reg.json()["isAdmin"])
+
+        if is_admin:
+            db = self.SessionLocal()
+            try:
+                user = db.query(Usuario).filter(Usuario.Login == login).one()
+                user.IsAdmin = True
+                db.commit()
+            finally:
+                db.close()
 
         resp = self.client.post("/auth/login", json={"login": login, "senha": senha})
         self.assertEqual(resp.status_code, 200)
@@ -81,13 +97,13 @@ class ApiContractTests(unittest.TestCase):
             self.assertEqual(dup_login.status_code, 409)
             self.assertEqual(dup_login.json()["codigo"], "CONFLITO")
 
-            # Nome duplicado -> 409
+            # Nome duplicado com login diferente -> permitido (201)
             dup_nome = self.client.post(
                 "/auth/registro",
                 json={"login": "b@mordeai.com", "senha": "123", "nome": "Ana"},
             )
-            self.assertEqual(dup_nome.status_code, 409)
-            self.assertEqual(dup_nome.json()["codigo"], "CONFLITO")
+            self.assertEqual(dup_nome.status_code, 201)
+            self.assertEqual(dup_nome.json()["nome"], "Ana")
 
             # Senha errada -> 401
             bad_login = self.client.post(
@@ -102,7 +118,8 @@ class ApiContractTests(unittest.TestCase):
 
     def test_restaurantes_crud_and_no_n_plus_one_tags(self):
         with patch.object(settings, "JWT_SECRET", "test-secret-with-at-least-32-bytes-key"):
-            headers = self._register_and_login("crud@mordeai.com", "CrudUser")
+            user_headers = self._register_and_login("comum@mordeai.com", "ComumUser")
+            headers = self._register_and_login("crud@mordeai.com", "CrudUser", is_admin=True)
 
             # POST sem token -> 401
             self.assertEqual(
@@ -111,6 +128,16 @@ class ApiContractTests(unittest.TestCase):
                     json={"nome": "X", "endereco": "Rua Y", "tags": ["Bar"]},
                 ).status_code,
                 401,
+            )
+
+            # POST por usuario comum -> 403
+            self.assertEqual(
+                self.client.post(
+                    "/restaurantes",
+                    json={"nome": "X", "endereco": "Rua Y", "tags": ["Bar"]},
+                    headers=user_headers,
+                ).status_code,
+                403,
             )
 
             # POST valido sem googlePlacesId (gera manual-...)
@@ -165,7 +192,28 @@ class ApiContractTests(unittest.TestCase):
             # Sem N+1: 4 queries fixas (Usuario do JWT, COUNT, SELECT Restaurante, SELECT Tags IN (...))
             self.assertLessEqual(len(queries), 4)
 
-            # PUT atualiza campos e substitui tags
+            # Usuario comum nao pode editar nem excluir restaurantes -> 403
+            self.assertEqual(
+                self.client.put(
+                    f"/restaurantes/{rest_id}",
+                    json={"nome": "Hack", "endereco": "Rua Hack", "tags": ["Bar"]},
+                    headers=user_headers,
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.delete(f"/restaurantes/{rest_id}", headers=user_headers).status_code,
+                403,
+            )
+
+            # GET /restaurantes/tags retorna contagem ordenada por frequencia
+            tags_resp = self.client.get("/restaurantes/tags", headers=user_headers)
+            self.assertEqual(tags_resp.status_code, 200)
+            tags_body = tags_resp.json()
+            self.assertEqual(tags_body[0]["nome"], "Francesa")
+            self.assertEqual(tags_body[0]["quantidade"], 5)
+
+            # PUT atualiza campos e substitui tags (admin)
             atualizado = self.client.put(
                 f"/restaurantes/{rest_id}",
                 json={
@@ -264,7 +312,7 @@ class ApiContractTests(unittest.TestCase):
 
     def test_favoritos_visitas_reviews_and_horarios_contract(self):
         with patch.object(settings, "JWT_SECRET", "test-secret-with-at-least-32-bytes-key"):
-            h_ana = self._register_and_login("ana@mordeai.com", "Ana")
+            h_ana = self._register_and_login("ana@mordeai.com", "Ana", is_admin=True)
             h_bob = self._register_and_login("bob@mordeai.com", "Bob")
 
             rest = self.client.post(
@@ -298,7 +346,15 @@ class ApiContractTests(unittest.TestCase):
             )
             self.assertEqual(len(self.client.get("/favoritos", headers=h_ana).json()), 0)
 
-            # Horarios: abertura >= fechamento -> 400
+            # Horarios: usuario comum -> 403; abertura >= fechamento (admin) -> 400
+            self.assertEqual(
+                self.client.put(
+                    f"/restaurantes/{rid}/horarios",
+                    json=[{"diaDaSemana": 1, "abertura": "10:00", "fechamento": "18:00"}],
+                    headers=h_bob,
+                ).status_code,
+                403,
+            )
             bad_hor = self.client.put(
                 f"/restaurantes/{rid}/horarios",
                 json=[{"diaDaSemana": 1, "abertura": "18:00", "fechamento": "18:00"}],
@@ -400,6 +456,39 @@ class ApiContractTests(unittest.TestCase):
             self.assertLess(catalog[0]["DistanciaKm"], catalog[1]["DistanciaKm"])
         finally:
             db.close()
+
+    def test_unhandled_500_preserves_cors_and_hides_internal_details(self):
+        client_no_raise = TestClient(app, raise_server_exceptions=False)
+        with patch.object(settings, "JWT_SECRET", "test-secret-with-at-least-32-bytes-key"):
+            headers = self._register_and_login("cors@mordeai.com", "CorsUser")
+            headers["Origin"] = "https://mordeaiapp.vercel.app"
+
+            with patch(
+                "app.routers.chat.get_user_gastronomic_profile",
+                side_effect=RuntimeError("psycopg.errors.UndefinedColumn: secret sql"),
+            ):
+                resp = client_no_raise.get("/chat/profile", headers=headers)
+
+            self.assertEqual(resp.status_code, 500)
+            self.assertEqual(
+                resp.headers.get("access-control-allow-origin"),
+                "https://mordeaiapp.vercel.app",
+            )
+            self.assertNotIn("UndefinedColumn", resp.text)
+            self.assertNotIn("secret sql", resp.text)
+
+            # Excecao nao tratada dentro de rota (ex.: GET /visitas) tambem precisa manter CORS
+            with patch(
+                "app.routers.visitas.select",
+                side_effect=RuntimeError("column Visita.ValorGasto does not exist"),
+            ):
+                resp_visita = client_no_raise.get("/visitas", headers=headers)
+            self.assertEqual(resp_visita.status_code, 500)
+            self.assertEqual(
+                resp_visita.headers.get("access-control-allow-origin"),
+                "https://mordeaiapp.vercel.app",
+            )
+            self.assertNotIn("ValorGasto", resp_visita.text)
 
 
 if __name__ == "__main__":
