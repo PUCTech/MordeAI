@@ -1,15 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Restaurante, Visita } from "@/types/restaurante";
+import { Restaurante, TagContagem, Visita } from "@/types/restaurante";
 import { ApiError } from "@/services/api";
 import {
   desfavoritarRestaurante,
   favoritarRestaurante,
   listarFavoritos,
   listarRestaurantes,
+  listarTags,
   listarVisitas,
 } from "@/services/restaurantes";
+import { useUsuarioLogado } from "@/components/AuthGuard";
+import FiltroCulinaria from "@/components/FiltroCulinaria";
 import RestauranteCard from "@/components/RestauranteCard";
 import RestauranteModal from "@/components/RestauranteModal";
 import RestauranteFormModal from "@/components/RestauranteFormModal";
@@ -17,11 +20,30 @@ import BuscarPlacesModal from "@/components/BuscarPlacesModal";
 
 const TAMANHO_PAGINA = 20;
 
+function mesclarTagsContagem(
+  atuais: TagContagem[],
+  itens: Restaurante[]
+): TagContagem[] {
+  if (atuais.length > 0) return atuais;
+  const mapa = new Map<string, number>();
+  for (const r of itens) {
+    for (const tag of r.tags) {
+      mapa.set(tag, (mapa.get(tag) ?? 0) + 1);
+    }
+  }
+  return Array.from(mapa.entries())
+    .map(([nome, quantidade]) => ({ nome, quantidade }))
+    .sort((a, b) => b.quantidade - a.quantidade || a.nome.localeCompare(b.nome, "pt-BR"));
+}
+
 export default function ListaRestaurantes() {
+  const usuario = useUsuarioLogado();
+  const ehAdmin = Boolean(usuario?.isAdmin);
+
   const [restaurantes, setRestaurantes] = useState<Restaurante[]>([]);
   const [total, setTotal] = useState(0);
   const [pagina, setPagina] = useState(1);
-  const [tagsDisponiveis, setTagsDisponiveis] = useState<string[]>([]);
+  const [tagsDisponiveis, setTagsDisponiveis] = useState<TagContagem[]>([]);
 
   const [busca, setBusca] = useState("");
   const [buscaAplicada, setBuscaAplicada] = useState("");
@@ -61,6 +83,15 @@ export default function ListaRestaurantes() {
     }
   }, []);
 
+  const carregarTags = useCallback(async () => {
+    try {
+      const tags = await listarTags();
+      setTagsDisponiveis(tags);
+    } catch {
+      // Fallback para tags dos restaurantes carregados caso /restaurantes/tags nao esteja disponivel
+    }
+  }, []);
+
   const carregarRestaurantes = useCallback(
     async (paginaAlvo: number, anexar: boolean) => {
       try {
@@ -75,12 +106,7 @@ export default function ListaRestaurantes() {
         setTotal(resp.total);
         setRestaurantes((prev) => {
           const lista = anexar ? [...prev, ...resp.itens] : resp.itens;
-          const novasTags = Array.from(new Set(lista.flatMap((r) => r.tags)));
-          setTagsDisponiveis((prevTags) =>
-            Array.from(new Set([...prevTags, ...novasTags])).sort((a, b) =>
-              a.localeCompare(b, "pt-BR")
-            )
-          );
+          setTagsDisponiveis((prevTags) => mesclarTagsContagem(prevTags, lista));
           return lista;
         });
         setErro("");
@@ -112,6 +138,15 @@ export default function ListaRestaurantes() {
           setErro(err.message);
         }
       });
+
+    listarTags()
+      .then((tags) => {
+        if (ativo) setTagsDisponiveis(tags);
+      })
+      .catch(() => {
+        // Fallback para tags dos restaurantes carregados
+      });
+
     return () => {
       ativo = false;
     };
@@ -130,12 +165,7 @@ export default function ListaRestaurantes() {
         if (!ativo) return;
         setTotal(resp.total);
         setRestaurantes(resp.itens);
-        const novasTags = Array.from(new Set(resp.itens.flatMap((r) => r.tags)));
-        setTagsDisponiveis((prevTags) =>
-          Array.from(new Set([...prevTags, ...novasTags])).sort((a, b) =>
-            a.localeCompare(b, "pt-BR")
-          )
-        );
+        setTagsDisponiveis((prevTags) => mesclarTagsContagem(prevTags, resp.itens));
         setErro("");
       })
       .catch((err) => {
@@ -204,7 +234,7 @@ export default function ListaRestaurantes() {
 
   return (
     <>
-      {/* Título + botão Google Places */}
+      {/* Título + botão de busca */}
       <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-widest text-vermelho">
@@ -219,21 +249,23 @@ export default function ListaRestaurantes() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setCadastrando(true)}
-            className="rounded-full border border-borda bg-cartao px-5 py-3 text-sm font-bold hover:border-vermelho sm:py-4 sm:text-base"
-          >
-            + Cadastrar
-          </button>
+          {ehAdmin && (
+            <button
+              type="button"
+              onClick={() => setCadastrando(true)}
+              className="rounded-full border border-borda bg-cartao px-5 py-3 text-sm font-bold hover:border-vermelho sm:py-4 sm:text-base"
+            >
+              + Cadastrar
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setAbrindoPlaces(true)}
-            aria-label="Buscar no Google Places"
+            aria-label="Buscar restaurante"
             className="fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-vermelho text-3xl font-bold leading-none text-white shadow-lg sm:static sm:h-auto sm:w-auto sm:px-6 sm:py-4 sm:text-base sm:shadow-none"
           >
             <span aria-hidden="true">+</span>
-            <span className="hidden sm:ml-2 sm:inline">Buscar no Google Places</span>
+            <span className="hidden sm:ml-2 sm:inline">Buscar restaurante</span>
           </button>
         </div>
       </div>
@@ -283,22 +315,14 @@ export default function ListaRestaurantes() {
           />
         </div>
 
-        <select
-          aria-label="Filtrar por culinária"
-          value={filtroTag}
-          onChange={(e) => {
-            setFiltroTag(e.target.value);
+        <FiltroCulinaria
+          tags={tagsDisponiveis}
+          valor={filtroTag}
+          onChange={(tag) => {
+            setFiltroTag(tag);
             setPagina(1);
           }}
-          className="min-w-0 flex-1 rounded-full border border-borda bg-cartao px-4 py-3 font-semibold text-neutral-900 outline-none focus:border-vermelho sm:flex-none"
-        >
-          <option value="Todas">Todas as culinárias</option>
-          {tagsDisponiveis.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
+        />
 
         <button
           type="button"
@@ -350,7 +374,7 @@ export default function ListaRestaurantes() {
             onClick={() => setAbrindoPlaces(true)}
             className="mt-4 rounded-full bg-vermelho px-6 py-3 text-sm font-bold text-white"
           >
-            Buscar e importar do Google Places
+            Buscar restaurante
           </button>
         </div>
       ) : (
@@ -398,32 +422,41 @@ export default function ListaRestaurantes() {
           visitas={visitas}
           onAlternarFavorito={alternarFavorito}
           onVisitasAtualizadas={carregarFavoritosEVisitas}
-          onEditarRestaurante={(rest) => {
-            setEditando(rest);
-            setSelecionado(null);
-          }}
-          onRestauranteExcluido={async (id) => {
-            setSelecionado(null);
-            setFavoritos((prev) => prev.filter((f) => f !== id));
-            await Promise.all([
-              carregarRestaurantes(1, false),
-              carregarFavoritosEVisitas(),
-            ]);
-          }}
+          onEditarRestaurante={
+            ehAdmin
+              ? (rest) => {
+                  setEditando(rest);
+                  setSelecionado(null);
+                }
+              : undefined
+          }
+          onRestauranteExcluido={
+            ehAdmin
+              ? async (id) => {
+                  setSelecionado(null);
+                  setFavoritos((prev) => prev.filter((f) => f !== id));
+                  await Promise.all([
+                    carregarRestaurantes(1, false),
+                    carregarFavoritosEVisitas(),
+                    carregarTags(),
+                  ]);
+                }
+              : undefined
+          }
           onFechar={() => setSelecionado(null)}
         />
       )}
 
-      {/* Cadastro / Edição manual */}
-      {(cadastrando || editando) && (
+      {/* Cadastro / Edição manual (somente admin) */}
+      {ehAdmin && (cadastrando || editando) && (
         <RestauranteFormModal
-          culinarias={tagsDisponiveis}
+          culinarias={tagsDisponiveis.map((t) => t.nome)}
           inicial={editando ?? undefined}
           onSalvo={async (salvo) => {
             const estavaEditando = editando !== null;
             setCadastrando(false);
             setEditando(null);
-            await carregarRestaurantes(1, false);
+            await Promise.all([carregarRestaurantes(1, false), carregarTags()]);
             if (estavaEditando) {
               setSelecionado(salvo);
             }
@@ -435,7 +468,7 @@ export default function ListaRestaurantes() {
         />
       )}
 
-      {/* Busca / Importação Google Places */}
+      {/* Busca / Importação de restaurantes */}
       {abrindoPlaces && (
         <BuscarPlacesModal
           favoritos={favoritos}
@@ -444,7 +477,9 @@ export default function ListaRestaurantes() {
             setAbrindoPlaces(false);
             setSelecionado(rest);
           }}
-          onSincronizado={() => carregarRestaurantes(1, false)}
+          onSincronizado={async () => {
+            await Promise.all([carregarRestaurantes(1, false), carregarTags()]);
+          }}
           onFechar={() => setAbrindoPlaces(false)}
         />
       )}

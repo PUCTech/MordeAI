@@ -2,6 +2,12 @@ export type Usuario = {
   id: number;
   login: string;
   nome: string;
+  isAdmin?: boolean;
+};
+
+export type TagContagem = {
+  nome: string;
+  quantidade: number;
 };
 
 export type Restaurante = {
