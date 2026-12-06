@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 class ChatMessage(BaseModel):
     role: str = Field(..., description="Papel na conversa: 'user' ou 'assistant'")
@@ -26,3 +26,22 @@ class ChatResponse(BaseModel):
         default=[],
         description="Lista estruturada de restaurantes sugeridos para exibicao em cards no frontend"
     )
+
+
+class RecomendacaoRequest(BaseModel):
+    pergunta: str = Field(..., min_length=1, description="Pergunta ou pedido de recomendacao")
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @field_validator("pergunta")
+    @classmethod
+    def _pergunta_nao_vazia(cls, valor: str) -> str:
+        limpa = valor.strip()
+        if not limpa:
+            raise ValueError("A pergunta não pode ser vazia")
+        return limpa
+
+
+class RecomendacaoItem(BaseModel):
+    restauranteId: int
+    motivo: str

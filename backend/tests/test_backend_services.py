@@ -121,9 +121,13 @@ class BackendServicesTests(unittest.TestCase):
                 "regularOpeningHours": {
                     "periods": [
                         {
+                            "open": {"day": 0, "hour": 18, "minute": 0},
+                            "close": {"day": 0, "hour": 23, "minute": 30},
+                        },
+                        {
                             "open": {"day": 5, "hour": 18, "minute": 0},
                             "close": {"day": 5, "hour": 23, "minute": 30},
-                        }
+                        },
                     ]
                 },
             }
@@ -136,8 +140,8 @@ class BackendServicesTests(unittest.TestCase):
                 {t.NomeTag for t in r1.tags},
                 {"Restaurante Italiano", "Italian Restaurant", "Pizza Restaurant"},
             )
-            self.assertEqual(len(r1.horarios), 1)
-            self.assertEqual(r1.horarios[0].DiaDaSemana, 5)
+            self.assertEqual(len(r1.horarios), 2)
+            self.assertEqual({h.DiaDaSemana for h in r1.horarios}, {5, 7})
         finally:
             db.close()
 
@@ -365,6 +369,30 @@ class BackendServicesTests(unittest.TestCase):
             self.assertEqual(chat_resp.json()["reply"], "Recomendo o Sushi Top!")
             self.assertEqual(len(chat_resp.json()["recommended_restaurants"]), 1)
             self.assertEqual(chat_resp.json()["recommended_restaurants"][0]["Nome"], "Sushi Top")
+
+            # Contrato POST /recomendacoes -> [{restauranteId, motivo}]
+            self.assertEqual(
+                self.client.post("/recomendacoes", json={"pergunta": "Quero japones"}).status_code,
+                401,
+            )
+            with (
+                patch.object(settings, "GEMINI_API_KEY", "fake-gemini"),
+                patch("app.services.ai_service._get_gemini_client", return_value=fake_ai_client),
+            ):
+                rec_resp = self.client.post(
+                    "/recomendacoes",
+                    json={
+                        "pergunta": "Quero japones perto de mim",
+                        "latitude": -23.5505,
+                        "longitude": -46.6333,
+                    },
+                    headers=headers,
+                )
+            self.assertEqual(rec_resp.status_code, 200)
+            self.assertEqual(
+                rec_resp.json(),
+                [{"restauranteId": 1, "motivo": "Favorito"}],
+            )
 
 
 if __name__ == "__main__":

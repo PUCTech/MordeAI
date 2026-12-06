@@ -11,6 +11,7 @@ from sqlalchemy import (
     Date,
     Time,
     ForeignKey,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 from app.core.database import Base
@@ -164,6 +165,7 @@ class Visita(Base):
     RestauranteID = Column(BigInteger, ForeignKey("Restaurante.RestauranteID"), nullable=False)
     UsuarioID = Column(BigInteger, ForeignKey("Usuario.UsuarioID"), nullable=False)
     DataVisita = Column(Date, nullable=False)
+    ValorGasto = Column(Numeric(10, 2), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False)
 
     @property
@@ -176,6 +178,13 @@ class Visita(Base):
 
 class Favorito(Base):
     __tablename__ = "Favorito"
+    __table_args__ = (
+        UniqueConstraint(
+            "UsuarioID",
+            "RestauranteID",
+            name="Favorito_UsuarioID_RestauranteID_key",
+        ),
+    )
 
     FavoritoID = Column(BigInteger, primary_key=True, autoincrement=True)
     RestauranteID = Column(BigInteger, ForeignKey("Restaurante.RestauranteID"), nullable=False)

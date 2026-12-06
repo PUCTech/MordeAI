@@ -4,10 +4,16 @@ from sqlalchemy.orm import Session
 from app.core.auth import usuario_logado
 from app.core.database import get_db
 from app.models.models import Usuario
-from app.schemas.chat import ChatRequest, ChatResponse
+from app.schemas.chat import (
+    ChatRequest,
+    ChatResponse,
+    RecomendacaoItem,
+    RecomendacaoRequest,
+)
 from app.services.ai_service import generate_chat_recommendation, get_user_gastronomic_profile
 
 router = APIRouter(prefix="/chat", tags=["Assistente de IA & Recomendacoes"])
+recomendacoes_router = APIRouter(tags=["Assistente de IA & Recomendacoes"])
 
 
 @router.post("/recommend", response_model=ChatResponse)
@@ -75,3 +81,35 @@ def user_gastronomic_profile(
         return get_user_gastronomic_profile(usuario.UsuarioID, db)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erro ao buscar perfil gastronomico: {str(e)}")
+
+
+@recomendacoes_router.post("/recomendacoes", response_model=list[RecomendacaoItem])
+async def recomendar(
+    request: RecomendacaoRequest,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(usuario_logado),
+):
+    """Endpoint do contrato de API: recebe pergunta e coordenadas opcionais e retorna [{restauranteId, motivo}]."""
+    try:
+        result = await generate_chat_recommendation(
+            usuario_id=usuario.UsuarioID,
+            user_message=request.pergunta,
+            db=db,
+            latitude=request.latitude,
+            longitude=request.longitude,
+        )
+        return [
+            RecomendacaoItem(
+                restauranteId=item["RestauranteID"],
+                motivo=item.get("MotivoRecomendacao")
+                or result.get("reply")
+                or "Recomendado para o seu perfil",
+            )
+            for item in result["recommended_restaurants"]
+        ]
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Erro ao processar recomendacao com IA: {str(e)}"
+        )

@@ -12,7 +12,10 @@ router = APIRouter(prefix="/visitas", tags=["Visitas"])
 
 def para_resposta(v: Visita) -> VisitaResposta:
     return VisitaResposta(
-        id=v.VisitaID, restauranteId=v.RestauranteID, dataVisita=v.DataVisita
+        id=v.VisitaID,
+        restauranteId=v.RestauranteID,
+        dataVisita=v.DataVisita,
+        preco=float(v.ValorGasto) if v.ValorGasto is not None else None,
     )
 
 
@@ -28,6 +31,7 @@ def criar(
         RestauranteID=dados.restauranteId,
         UsuarioID=usuario.UsuarioID,
         DataVisita=dados.dataVisita,
+        ValorGasto=dados.preco,
     )
     db.add(v)
     db.commit()
