@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
+    Boolean,
     Column,
     BigInteger,
     SmallInteger,
@@ -31,7 +32,8 @@ class Usuario(Base):
     UsuarioID = Column(BigInteger, primary_key=True, autoincrement=True)
     Login = Column(String, unique=True, nullable=False)
     Senha = Column(String, nullable=False)
-    Nome = Column(String, unique=True, nullable=False)
+    Nome = Column(String, nullable=False)
+    IsAdmin = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False)
 
     @property

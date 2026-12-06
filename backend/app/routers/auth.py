@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.auth import usuario_logado
+from app.core.auth import eh_admin, usuario_logado
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.models import Usuario
@@ -41,10 +41,15 @@ def registro(dados: UsuarioRegistro, db: Session = Depends(get_db)):
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Login ou nome já cadastrado")
+        raise HTTPException(status_code=409, detail="Login já cadastrado")
     db.refresh(novo)
 
-    return UsuarioResposta(id=novo.UsuarioID, login=novo.Login, nome=novo.Nome)
+    return UsuarioResposta(
+        id=novo.UsuarioID,
+        login=novo.Login,
+        nome=novo.Nome,
+        isAdmin=eh_admin(novo),
+    )
 
 
 @router.post("/auth/login", response_model=TokenResposta)
@@ -72,4 +77,9 @@ def login(dados: UsuarioLogin, db: Session = Depends(get_db)):
 
 @router.get("/usuarios/me", response_model=UsuarioResposta)
 def perfil(usuario: Usuario = Depends(usuario_logado)):
-    return UsuarioResposta(id=usuario.UsuarioID, login=usuario.Login, nome=usuario.Nome)
+    return UsuarioResposta(
+        id=usuario.UsuarioID,
+        login=usuario.Login,
+        nome=usuario.Nome,
+        isAdmin=eh_admin(usuario),
+    )

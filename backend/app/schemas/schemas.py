@@ -12,6 +12,7 @@ class UsuarioResposta(BaseModel):
     id: int
     login: str
     nome: str
+    isAdmin: bool = False
 
 
 class UsuarioLogin(BaseModel):
@@ -72,6 +73,11 @@ class RestauranteResposta(BaseModel):
     notaGoogle: float | None = None
     googlePlacesId: str
     tags: list[str]
+
+
+class TagContagem(BaseModel):
+    nome: str
+    quantidade: int
 
 
 class RestauranteLista(BaseModel):

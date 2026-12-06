@@ -1,7 +1,10 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+from app.core.database import ensure_schema_updates
 from app.core.errors import registrar_handlers
 from app.routers import (
     auth,
@@ -13,10 +16,19 @@ from app.routers import (
     visitas,
 )
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if settings.DATABASE_URL:
+        ensure_schema_updates()
+    yield
+
+
 app = FastAPI(
     title="MordeAI API",
     description="Backend inteligente para diario gastronomico com Google Places e IA",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # Configuracao de CORS para permitir requisicoes do front-end Next.js

@@ -1,7 +1,13 @@
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 CODIGOS_ERRO = {
     400: "REQUISICAO_INVALIDA",
@@ -15,6 +21,29 @@ CODIGOS_ERRO = {
 }
 
 
+def _cors_headers(request: Request) -> dict[str, str]:
+    """Garante headers CORS mesmo em respostas geradas por exception handlers."""
+    origin = request.headers.get("origin")
+    origens = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()] or ["*"]
+
+    if "*" in origens:
+        if origin:
+            return {
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Credentials": "true",
+                "Vary": "Origin",
+            }
+        return {"Access-Control-Allow-Origin": "*"}
+
+    if origin and origin in origens:
+        return {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+            "Vary": "Origin",
+        }
+    return {}
+
+
 def registrar_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def tratar_http_exception(request: Request, exc: StarletteHTTPException):
@@ -25,6 +54,7 @@ def registrar_handlers(app: FastAPI) -> None:
                 "mensagem": str(exc.detail),
                 "detalhes": [],
             },
+            headers=_cors_headers(request),
         )
 
     @app.exception_handler(RequestValidationError)
@@ -40,10 +70,12 @@ def registrar_handlers(app: FastAPI) -> None:
                 "mensagem": "Dados inválidos",
                 "detalhes": detalhes,
             },
+            headers=_cors_headers(request),
         )
 
     @app.exception_handler(Exception)
     async def tratar_erro_inesperado(request: Request, exc: Exception):
+        logger.exception("Erro inesperado na requisicao %s %s", request.method, request.url.path)
         return JSONResponse(
             status_code=500,
             content={
@@ -51,4 +83,5 @@ def registrar_handlers(app: FastAPI) -> None:
                 "mensagem": "Erro interno do servidor",
                 "detalhes": [],
             },
+            headers=_cors_headers(request),
         )
