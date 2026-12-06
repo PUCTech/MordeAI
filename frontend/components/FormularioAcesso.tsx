@@ -1,44 +1,102 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ApiError, obterToken, removerToken } from "@/services/api";
+import {
+  buscarUsuarioLogado,
+  loginUsuario,
+  registrarUsuario,
+} from "@/services/auth";
 
 type Aba = "entrar" | "criar";
 
-export default function FormularioAcesso({ abaInicial = "entrar" }: { abaInicial?: Aba }) {
+export default function FormularioAcesso({
+  abaInicial = "entrar",
+}: {
+  abaInicial?: Aba;
+}) {
   const router = useRouter();
   const [aba, setAba] = useState<Aba>(abaInicial);
   const [nome, setNome] = useState("");
-  const [email, setEmail] = useState("");
+  const [login, setLogin] = useState("");
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(false);
 
   const criando = aba === "criar";
+
+  useEffect(() => {
+    const token = obterToken();
+    if (!token) return;
+
+    let ativo = true;
+    buscarUsuarioLogado()
+      .then(() => {
+        if (ativo) {
+          router.replace("/restaurantes");
+        }
+      })
+      .catch(() => {
+        removerToken();
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, [router]);
 
   function trocarAba(nova: Aba) {
     setAba(nova);
     setErro("");
   }
 
-  function enviar(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); // impede a página de recarregar
+  async function enviar(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
 
-    if (criando && nome.trim() === "") {
+    const loginLimpo = login.trim();
+    const nomeLimpo = nome.trim();
+
+    if (criando && nomeLimpo === "") {
       setErro("Diga como podemos te chamar.");
       return;
     }
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
-      setErro("Digite um e-mail válido.");
+    if (loginLimpo === "") {
+      setErro("Informe seu login ou e-mail.");
       return;
     }
-    if (senha.length < 8) {
-      setErro("A senha precisa ter pelo menos 8 caracteres.");
+    if (criando && senha.length < 6) {
+      setErro("A senha precisa ter pelo menos 6 caracteres.");
+      return;
+    }
+    if (!criando && senha === "") {
+      setErro("Informe sua senha.");
       return;
     }
 
     setErro("");
-    // TODO: quando o backend existir, chamar a API de login/cadastro aqui
-    router.push("/restaurantes");
+    setCarregando(true);
+
+    try {
+      if (criando) {
+        await registrarUsuario({
+          login: loginLimpo,
+          senha,
+          nome: nomeLimpo,
+        });
+      } else {
+        await loginUsuario(loginLimpo, senha);
+      }
+      router.push("/restaurantes");
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setErro(err.message);
+      } else {
+        setErro("Não foi possível concluir o acesso. Tente novamente.");
+      }
+    } finally {
+      setCarregando(false);
+    }
   }
 
   return (
@@ -61,6 +119,7 @@ export default function FormularioAcesso({ abaInicial = "entrar" }: { abaInicial
           type="button"
           onClick={() => trocarAba("entrar")}
           aria-pressed={!criando}
+          disabled={carregando}
           className={`rounded-full py-3 font-bold ${!criando ? "bg-fundo shadow-sm" : ""}`}
         >
           Entrar
@@ -69,6 +128,7 @@ export default function FormularioAcesso({ abaInicial = "entrar" }: { abaInicial
           type="button"
           onClick={() => trocarAba("criar")}
           aria-pressed={criando}
+          disabled={carregando}
           className={`rounded-full py-3 font-bold ${criando ? "bg-fundo shadow-sm" : ""}`}
         >
           Criar conta
@@ -84,25 +144,28 @@ export default function FormularioAcesso({ abaInicial = "entrar" }: { abaInicial
             valor={nome}
             aoMudar={setNome}
             autoComplete="name"
+            desabilitado={carregando}
           />
         )}
         <Campo
-          id="email"
-          rotulo="E-mail"
-          tipo="email"
+          id="login"
+          rotulo="E-mail ou login"
+          tipo="text"
           placeholder="voce@email.com"
-          valor={email}
-          aoMudar={setEmail}
-          autoComplete="email"
+          valor={login}
+          aoMudar={setLogin}
+          autoComplete="username"
+          desabilitado={carregando}
         />
         <Campo
           id="senha"
           rotulo="Senha"
           tipo="password"
-          placeholder="Mínimo de 8 caracteres"
+          placeholder={criando ? "Mínimo de 6 caracteres" : "Sua senha"}
           valor={senha}
           aoMudar={setSenha}
           autoComplete={criando ? "new-password" : "current-password"}
+          desabilitado={carregando}
         />
 
         {erro && (
@@ -113,9 +176,16 @@ export default function FormularioAcesso({ abaInicial = "entrar" }: { abaInicial
 
         <button
           type="submit"
-          className="w-full rounded-full bg-vermelho px-6 py-4 font-bold text-white"
+          disabled={carregando}
+          className="w-full rounded-full bg-vermelho px-6 py-4 font-bold text-white disabled:opacity-60"
         >
-          {criando ? "Criar minha conta →" : "Entrar no MordeAI →"}
+          {carregando
+            ? criando
+              ? "Criando conta..."
+              : "Entrando..."
+            : criando
+              ? "Criar minha conta →"
+              : "Entrar no MordeAI →"}
         </button>
       </form>
 
@@ -134,6 +204,7 @@ function Campo({
   valor,
   aoMudar,
   autoComplete,
+  desabilitado = false,
 }: {
   id: string;
   rotulo: string;
@@ -142,6 +213,7 @@ function Campo({
   valor: string;
   aoMudar: (v: string) => void;
   autoComplete?: string;
+  desabilitado?: boolean;
 }) {
   return (
     <div>
@@ -155,7 +227,8 @@ function Campo({
         onChange={(e) => aoMudar(e.target.value)}
         placeholder={placeholder}
         autoComplete={autoComplete}
-        className="w-full rounded-2xl border border-borda bg-cartao px-4 py-4 text-tinta outline-none placeholder:text-neutral-500 focus:border-vermelho"
+        disabled={desabilitado}
+        className="w-full rounded-2xl border border-borda bg-cartao px-4 py-4 text-tinta outline-none placeholder:text-neutral-500 focus:border-vermelho disabled:opacity-60"
       />
     </div>
   );

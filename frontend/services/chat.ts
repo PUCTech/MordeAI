@@ -1,24 +1,20 @@
-// Camada que conversa com a IA (mesmo esquema do services/restaurantes.ts)
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
-const USAR_MOCK = process.env.NEXT_PUBLIC_USAR_MOCK === "true";
+import {
+  ChatMessage,
+  ChatResponse,
+  PerfilGastronomico,
+} from "@/types/restaurante";
+import { apiFetch } from "@/services/api";
 
-export async function enviarMensagem(mensagem: string): Promise<string> {
-  if (USAR_MOCK) {
-    // resposta de mentira, só para testar o visual
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    return "Ainda estou em construção, mas em breve vou sugerir restaurantes com base no seu histórico.";
-  }
-
-  const resposta = await fetch(`${API_URL}/chat`, {
+export async function enviarMensagem(
+  message: string,
+  history: ChatMessage[] = []
+): Promise<ChatResponse> {
+  return apiFetch<ChatResponse>("/chat/recommend", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mensagem }),
+    body: JSON.stringify({ message, history }),
   });
+}
 
-  if (!resposta.ok) {
-    throw new Error("Não foi possível falar com a IA");
-  }
-
-  const dados = await resposta.json();
-  return dados.resposta;
+export async function buscarPerfilGastronomico(): Promise<PerfilGastronomico> {
+  return apiFetch<PerfilGastronomico>("/chat/profile");
 }
