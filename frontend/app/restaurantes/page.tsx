@@ -1,17 +1,17 @@
+import AuthGuard from "@/components/AuthGuard";
 import Cabecalho from "@/components/Cabecalho";
 import ListaRestaurantes from "@/components/ListaRestaurantes";
-import { listarRestaurantes } from "@/services/restaurantes";
 
-export default async function RestaurantesPage() {
-  const restaurantes = await listarRestaurantes();
+export const metadata = { title: "Restaurantes — MordeAI" };
 
+export default function RestaurantesPage() {
   return (
-    <>
-      <Cabecalho modo="usuario" ativo="perfil" />
+    <AuthGuard>
+      <Cabecalho modo="usuario" ativo="restaurantes" />
 
       <main className="mx-auto max-w-6xl px-4 pb-28 pt-6 sm:px-6 sm:py-10">
-        <ListaRestaurantes restaurantes={restaurantes} />
+        <ListaRestaurantes />
       </main>
-    </>
+    </AuthGuard>
   );
 }

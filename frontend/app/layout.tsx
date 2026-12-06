@@ -18,7 +18,7 @@ export const metadata: Metadata = {
     "Guarde cada descoberta, encontre seus favoritos e receba sugestões que combinam com você.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="pt-BR"

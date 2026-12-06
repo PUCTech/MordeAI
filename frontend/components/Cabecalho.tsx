@@ -1,9 +1,15 @@
+"use client";
+
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { encerrarSessao } from "@/services/auth";
+import { useUsuarioLogado } from "@/components/AuthGuard";
 
 type Props = {
   modo: "visitante" | "usuario";
-  ativo?: "perfil" | "chat"; // qual página está aberta
+  ativo?: "restaurantes" | "perfil" | "chat";
+  nomeUsuario?: string;
 };
 
 // No celular aparece só o ícone; de telas médias para cima, o logo completo
@@ -15,7 +21,7 @@ function Logo() {
         alt="MordeAI"
         width={48}
         height={48}
-        className="h-11 w-auto sm:hidden"
+        className="h-10 w-auto sm:hidden"
       />
       <Image
         src="/logo.png"
@@ -28,8 +34,16 @@ function Logo() {
   );
 }
 
-export default function Cabecalho({ modo, ativo }: Props) {
+export default function Cabecalho({ modo, ativo, nomeUsuario }: Props) {
+  const router = useRouter();
+  const usuarioContext = useUsuarioLogado();
+  const nomeExibido = nomeUsuario ?? usuarioContext?.nome;
   const logado = modo === "usuario";
+
+  function sair() {
+    encerrarSessao();
+    router.push("/entrar");
+  }
 
   return (
     <header className={logado ? "border-b border-borda" : ""}>
@@ -45,12 +59,24 @@ export default function Cabecalho({ modo, ativo }: Props) {
 
         {logado ? (
           <>
-            {/* Centro: Perfil + IA */}
-            <nav className="flex items-center gap-2 sm:gap-3">
+            {/* Centro: Restaurantes + Perfil + IA */}
+            <nav className="flex items-center gap-1.5 sm:gap-2">
               <Link
                 href="/restaurantes"
+                aria-current={ativo === "restaurantes" ? "page" : undefined}
+                className={`rounded-full px-3 py-2 text-xs font-bold sm:px-5 sm:py-3 sm:text-base ${
+                  ativo === "restaurantes"
+                    ? "bg-tinta text-white"
+                    : "hover:text-vermelho"
+                }`}
+              >
+                <span className="sm:hidden">Diário</span>
+                <span className="hidden sm:inline">Restaurantes</span>
+              </Link>
+              <Link
+                href="/perfil"
                 aria-current={ativo === "perfil" ? "page" : undefined}
-                className={`rounded-full px-4 py-2.5 text-sm font-bold sm:px-5 sm:py-3 sm:text-base ${
+                className={`rounded-full px-3 py-2 text-xs font-bold sm:px-5 sm:py-3 sm:text-base ${
                   ativo === "perfil" ? "bg-tinta text-white" : "hover:text-vermelho"
                 }`}
               >
@@ -60,7 +86,7 @@ export default function Cabecalho({ modo, ativo }: Props) {
               <Link
                 href="/chat"
                 aria-current={ativo === "chat" ? "page" : undefined}
-                className={`rounded-full px-4 py-2.5 text-sm font-bold text-white sm:px-5 sm:py-3 sm:text-base ${
+                className={`rounded-full px-3 py-2 text-xs font-bold text-white sm:px-5 sm:py-3 sm:text-base ${
                   ativo === "chat" ? "bg-tinta" : "bg-vermelho"
                 }`}
               >
@@ -69,13 +95,21 @@ export default function Cabecalho({ modo, ativo }: Props) {
               </Link>
             </nav>
 
-            {/* Direita: Sair (por enquanto só volta para a landing; com login, encerra a sessão) */}
-            <Link
-              href="/"
-              className="text-sm font-semibold hover:text-vermelho sm:justify-self-end sm:text-base"
-            >
-              Sair
-            </Link>
+            {/* Direita: Usuário + Sair */}
+            <div className="flex items-center gap-3 sm:justify-self-end">
+              {nomeExibido && (
+                <span className="hidden max-w-[140px] truncate text-sm font-medium text-neutral-700 md:inline">
+                  {nomeExibido}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={sair}
+                className="text-sm font-semibold hover:text-vermelho sm:text-base"
+              >
+                Sair
+              </button>
+            </div>
           </>
         ) : (
           <>

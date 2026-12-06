@@ -1,169 +1,266 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Restaurante } from "@/types/restaurante";
+import { useCallback, useEffect, useState } from "react";
+import { Restaurante, Visita } from "@/types/restaurante";
+import { ApiError } from "@/services/api";
+import {
+  desfavoritarRestaurante,
+  favoritarRestaurante,
+  listarFavoritos,
+  listarRestaurantes,
+  listarVisitas,
+} from "@/services/restaurantes";
 import RestauranteCard from "@/components/RestauranteCard";
 import RestauranteModal from "@/components/RestauranteModal";
 import RestauranteFormModal from "@/components/RestauranteFormModal";
-import { formatarMoeda } from "@/utils/formatar";
+import BuscarPlacesModal from "@/components/BuscarPlacesModal";
 
-// tira acentos e maiúsculas: "Pão" vira "pao"
-function normalizar(texto: string) {
-  return texto
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-}
+const TAMANHO_PAGINA = 20;
 
-// lê uma lista salva no navegador (volta lista vazia se não houver ou se der erro)
-function lerLista<T>(chave: string): T[] {
-  try {
-    const salvo = localStorage.getItem(chave);
-    return salvo ? (JSON.parse(salvo) as T[]) : [];
-  } catch {
-    return [];
-  }
-}
+export default function ListaRestaurantes() {
+  const [restaurantes, setRestaurantes] = useState<Restaurante[]>([]);
+  const [total, setTotal] = useState(0);
+  const [pagina, setPagina] = useState(1);
+  const [tagsDisponiveis, setTagsDisponiveis] = useState<string[]>([]);
 
-export default function ListaRestaurantes({
-  restaurantes,
-}: {
-  restaurantes: Restaurante[];
-}) {
-  const [filtro, setFiltro] = useState("Todas");
   const [busca, setBusca] = useState("");
+  const [buscaAplicada, setBuscaAplicada] = useState("");
+  const [filtroTag, setFiltroTag] = useState("Todas");
+  const [abertoAgora, setAbertoAgora] = useState(false);
   const [soFavoritos, setSoFavoritos] = useState(false);
+
   const [favoritos, setFavoritos] = useState<number[]>([]);
-  const [meus, setMeus] = useState<Restaurante[]>([]); // cadastrados pela pessoa
+  const [visitas, setVisitas] = useState<Visita[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [carregandoMais, setCarregandoMais] = useState(false);
+  const [erro, setErro] = useState("");
+
   const [selecionado, setSelecionado] = useState<Restaurante | null>(null);
-  const [cadastrando, setCadastrando] = useState(false);
   const [editando, setEditando] = useState<Restaurante | null>(null);
-  const [carregou, setCarregou] = useState(false);
+  const [cadastrando, setCadastrando] = useState(false);
+  const [abrindoPlaces, setAbrindoPlaces] = useState(false);
+
+  // Debounce simples da busca textual
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setBuscaAplicada(busca);
+      setPagina(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [busca]);
+
+  const carregarFavoritosEVisitas = useCallback(async () => {
+    try {
+      const [favs, vis] = await Promise.all([listarFavoritos(), listarVisitas()]);
+      setFavoritos(favs.map((f) => f.restauranteId));
+      setVisitas(vis);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setErro(err.message);
+      }
+    }
+  }, []);
+
+  const carregarRestaurantes = useCallback(
+    async (paginaAlvo: number, anexar: boolean) => {
+      try {
+        const resp = await listarRestaurantes({
+          nome: buscaAplicada,
+          tag: filtroTag,
+          abertoAgora,
+          pagina: paginaAlvo,
+          tamanho: TAMANHO_PAGINA,
+        });
+
+        setTotal(resp.total);
+        setRestaurantes((prev) => {
+          const lista = anexar ? [...prev, ...resp.itens] : resp.itens;
+          const novasTags = Array.from(new Set(lista.flatMap((r) => r.tags)));
+          setTagsDisponiveis((prevTags) =>
+            Array.from(new Set([...prevTags, ...novasTags])).sort((a, b) =>
+              a.localeCompare(b, "pt-BR")
+            )
+          );
+          return lista;
+        });
+        setErro("");
+      } catch (err) {
+        setErro(
+          err instanceof ApiError
+            ? err.message
+            : "Não foi possível carregar os restaurantes."
+        );
+      } finally {
+        setCarregando(false);
+        setCarregandoMais(false);
+      }
+    },
+    [buscaAplicada, filtroTag, abertoAgora]
+  );
 
   useEffect(() => {
-    setFavoritos(lerLista<number>("favoritos"));
-    setMeus(lerLista<Restaurante>("meusRestaurantes"));
-    setCarregou(true);
+    let ativo = true;
+    Promise.all([listarFavoritos(), listarVisitas()])
+      .then(([favs, vis]) => {
+        if (!ativo) return;
+        setFavoritos(favs.map((f) => f.restauranteId));
+        setVisitas(vis);
+      })
+      .catch((err) => {
+        if (!ativo) return;
+        if (err instanceof ApiError) {
+          setErro(err.message);
+        }
+      });
+    return () => {
+      ativo = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (carregou) {
-      localStorage.setItem("favoritos", JSON.stringify(favoritos));
-    }
-  }, [favoritos, carregou]);
+    let ativo = true;
+    listarRestaurantes({
+      nome: buscaAplicada,
+      tag: filtroTag,
+      abertoAgora,
+      pagina: 1,
+      tamanho: TAMANHO_PAGINA,
+    })
+      .then((resp) => {
+        if (!ativo) return;
+        setTotal(resp.total);
+        setRestaurantes(resp.itens);
+        const novasTags = Array.from(new Set(resp.itens.flatMap((r) => r.tags)));
+        setTagsDisponiveis((prevTags) =>
+          Array.from(new Set([...prevTags, ...novasTags])).sort((a, b) =>
+            a.localeCompare(b, "pt-BR")
+          )
+        );
+        setErro("");
+      })
+      .catch((err) => {
+        if (!ativo) return;
+        setErro(
+          err instanceof ApiError
+            ? err.message
+            : "Não foi possível carregar os restaurantes."
+        );
+      })
+      .finally(() => {
+        if (ativo) {
+          setCarregando(false);
+          setCarregandoMais(false);
+        }
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [buscaAplicada, filtroTag, abertoAgora]);
 
-  useEffect(() => {
-    if (carregou) {
-      localStorage.setItem("meusRestaurantes", JSON.stringify(meus));
-    }
-  }, [meus, carregou]);
+  async function carregarMais() {
+    const proxima = pagina + 1;
+    setPagina(proxima);
+    setCarregandoMais(true);
+    await carregarRestaurantes(proxima, true);
+  }
 
-  function alternarFavorito(id: number) {
+  async function alternarFavorito(restauranteId: number) {
+    const jaFavorito = favoritos.includes(restauranteId);
+    setErro("");
+
+    // Atualização otimista
     setFavoritos((atual) =>
-      atual.includes(id) ? atual.filter((x) => x !== id) : [...atual, id]
+      jaFavorito ? atual.filter((id) => id !== restauranteId) : [...atual, restauranteId]
     );
+
+    try {
+      if (jaFavorito) {
+        await desfavoritarRestaurante(restauranteId);
+      } else {
+        await favoritarRestaurante(restauranteId);
+      }
+    } catch (err) {
+      // Reverte em caso de erro
+      setFavoritos((atual) =>
+        jaFavorito ? [...atual, restauranteId] : atual.filter((id) => id !== restauranteId)
+      );
+      setErro(
+        err instanceof ApiError ? err.message : "Não foi possível atualizar favorito."
+      );
+    }
   }
 
-  // TODO: quando o backend existir, trocar por um POST na API
-  function adicionar(dados: Omit<Restaurante, "id">) {
-    setMeus((atual) => [{ ...dados, id: Date.now() }, ...atual]);
-    setCadastrando(false);
-  }
+  const visiveis = soFavoritos
+    ? restaurantes.filter((r) => favoritos.includes(r.id))
+    : restaurantes;
 
-  // TODO: quando o backend existir, trocar por um PUT na API
-  function editar(dados: Omit<Restaurante, "id">) {
-    if (!editando) return;
-    const atualizado: Restaurante = { ...dados, id: editando.id };
-    setMeus((atual) => atual.map((r) => (r.id === atualizado.id ? atualizado : r)));
-    setEditando(null);
-    setSelecionado(atualizado); // volta para os detalhes, já atualizados
-  }
-
-  // TODO: quando o backend existir, trocar por um DELETE na API
-  function excluir(id: number) {
-    setMeus((atual) => atual.filter((r) => r.id !== id));
-    setFavoritos((atual) => atual.filter((x) => x !== id));
-    setSelecionado(null);
-  }
-
-  // os cadastrados ficam primeiro, depois os que vieram da API/mock
-  const todos = [...meus, ...restaurantes];
-
-  const tags = ["Todas", ...new Set(todos.flatMap((r) => r.tags))];
-
-  const termo = normalizar(busca);
-
-  const visiveis = todos.filter((r) => {
-    const passaCulinaria = filtro === "Todas" || r.tags.includes(filtro);
-    const passaFavorito = !soFavoritos || favoritos.includes(r.id);
-    const passaBusca =
-      termo === "" ||
-      normalizar(r.nome).includes(termo) ||
-      normalizar(r.endereco).includes(termo) ||
-      r.tags.some((t) => normalizar(t).includes(termo));
-
-    return passaCulinaria && passaFavorito && passaBusca;
-  });
-
-  // Números dos cards de resumo
-  const comNota = todos.filter((r) => r.nota !== undefined);
+  const comNota = restaurantes.filter(
+    (r) => r.notaGoogle !== null && r.notaGoogle !== undefined
+  );
   const notaMedia =
     comNota.length > 0
-      ? comNota.reduce((soma, r) => soma + (r.nota ?? 0), 0) / comNota.length
+      ? comNota.reduce((soma, r) => soma + Number(r.notaGoogle ?? 0), 0) / comNota.length
       : undefined;
-  const investimento = todos.reduce((soma, r) => soma + (r.preco ?? 0), 0);
-  const qtdFavoritos = todos.filter((r) => favoritos.includes(r.id)).length;
 
   return (
     <>
-      {/* Título + botão de adicionar */}
+      {/* Título + botão Google Places */}
       <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-widest text-vermelho">
             Seu mapa de sabores
           </p>
           <h1 className="mt-2 text-4xl font-extrabold tracking-tight sm:text-5xl">
-            Meus restaurantes.
+            Restaurantes.
           </h1>
           <p className="mt-2 hidden text-lg text-neutral-700 sm:block">
-            Cada mesa conta uma história. Guarde a próxima.
+            Explore lugares, registre visitas, avalie e salve seus favoritos.
           </p>
         </div>
 
-        {/* Celular: botão redondo flutuante com "+". Computador: botão com texto */}
-        <button
-          onClick={() => setCadastrando(true)}
-          aria-label="Adicionar restaurante"
-          className="fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-vermelho text-3xl font-bold leading-none text-white shadow-lg sm:static sm:h-auto sm:w-auto sm:px-6 sm:py-4 sm:text-base sm:shadow-none"
-        >
-          <span aria-hidden="true">+</span>
-          <span className="hidden sm:ml-2 sm:inline">Adicionar restaurante</span>
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setCadastrando(true)}
+            className="rounded-full border border-borda bg-cartao px-5 py-3 text-sm font-bold hover:border-vermelho sm:py-4 sm:text-base"
+          >
+            + Cadastrar
+          </button>
+          <button
+            type="button"
+            onClick={() => setAbrindoPlaces(true)}
+            aria-label="Buscar no Google Places"
+            className="fixed bottom-6 right-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-vermelho text-3xl font-bold leading-none text-white shadow-lg sm:static sm:h-auto sm:w-auto sm:px-6 sm:py-4 sm:text-base sm:shadow-none"
+          >
+            <span aria-hidden="true">+</span>
+            <span className="hidden sm:ml-2 sm:inline">Buscar no Google Places</span>
+          </button>
+        </div>
       </div>
 
       {/* Cards de resumo */}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:mb-8 sm:grid-cols-3 sm:gap-4">
         <Resumo
-          titulo="Experiências"
-          valor={String(todos.length)}
-          legenda="lugares registrados"
+          titulo="Restaurantes"
+          valor={String(total)}
+          legenda="disponíveis no MordeAI"
         />
         <Resumo
           titulo="Nota média"
           valor={notaMedia !== undefined ? notaMedia.toFixed(1) : "—"}
-          legenda="de 5 estrelas"
+          legenda="avaliação Google"
           destaque
         />
         <Resumo
-          titulo="Investimento feliz"
-          valor={formatarMoeda(investimento)}
-          legenda={`${qtdFavoritos} ${qtdFavoritos === 1 ? "favorito" : "favoritos"}`}
+          titulo="Minhas visitas"
+          valor={String(visitas.length)}
+          legenda={`${favoritos.length} ${favoritos.length === 1 ? "favorito" : "favoritos"}`}
           className="col-span-2 sm:col-span-1"
         />
       </div>
 
       {/* Barra de filtros */}
-      <div className="mb-6 flex flex-wrap gap-3 border-b border-borda pb-6 sm:flex-nowrap">
+      <div className="mb-6 flex flex-wrap gap-3 border-b border-borda pb-6">
         <div className="relative w-full sm:w-auto sm:flex-1">
           <svg
             className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-600"
@@ -181,27 +278,49 @@ export default function ListaRestaurantes({
             type="text"
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar restaurante ou culinária..."
+            placeholder="Buscar restaurante por nome..."
             className="w-full rounded-full border border-borda bg-cartao py-3 pl-11 pr-4 text-neutral-900 outline-none placeholder:text-neutral-500 focus:border-vermelho"
           />
         </div>
 
         <select
-          value={filtro}
-          onChange={(e) => setFiltro(e.target.value)}
+          aria-label="Filtrar por culinária"
+          value={filtroTag}
+          onChange={(e) => {
+            setFiltroTag(e.target.value);
+            setPagina(1);
+          }}
           className="min-w-0 flex-1 rounded-full border border-borda bg-cartao px-4 py-3 font-semibold text-neutral-900 outline-none focus:border-vermelho sm:flex-none"
         >
-          {tags.map((t) => (
+          <option value="Todas">Todas as culinárias</option>
+          {tagsDisponiveis.map((t) => (
             <option key={t} value={t}>
-              {t === "Todas" ? "Todas as culinárias" : t}
+              {t}
             </option>
           ))}
         </select>
 
         <button
-          onClick={() => setSoFavoritos(!soFavoritos)}
+          type="button"
+          onClick={() => {
+            setAbertoAgora((prev) => !prev);
+            setPagina(1);
+          }}
+          aria-pressed={abertoAgora}
+          className={`rounded-full border px-5 py-3 font-semibold ${
+            abertoAgora
+              ? "border-tinta bg-tinta text-white"
+              : "border-borda bg-cartao text-neutral-900"
+          }`}
+        >
+          Aberto agora
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSoFavoritos((prev) => !prev)}
           aria-pressed={soFavoritos}
-          className={`flex-1 rounded-full border px-5 py-3 font-semibold sm:flex-none ${
+          className={`rounded-full border px-5 py-3 font-semibold ${
             soFavoritos
               ? "border-vermelho bg-vermelho text-white"
               : "border-borda bg-cartao text-neutral-900"
@@ -211,50 +330,122 @@ export default function ListaRestaurantes({
         </button>
       </div>
 
-      {/* Lista (ou aviso se não achar nada) */}
-      {visiveis.length === 0 ? (
-        <p className="py-10 text-center text-neutral-600">
-          Nenhum restaurante encontrado.
-        </p>
-      ) : (
-        <div className="grid gap-3 sm:gap-4 md:grid-cols-2">
-          {visiveis.map((r) => (
-            <RestauranteCard
-              key={r.id}
-              restaurante={r}
-              favorito={favoritos.includes(r.id)}
-              onFavoritar={() => alternarFavorito(r.id)}
-              onAbrir={() => setSelecionado(r)}
-            />
-          ))}
+      {erro && (
+        <div
+          role="alert"
+          className="mb-6 rounded-2xl border border-vermelho bg-cartao px-4 py-3 text-sm font-semibold text-vermelho"
+        >
+          {erro}
         </div>
       )}
 
-      {/* Detalhes */}
+      {/* Lista */}
+      {carregando ? (
+        <p className="py-12 text-center text-neutral-600">Carregando restaurantes...</p>
+      ) : visiveis.length === 0 ? (
+        <div className="py-12 text-center">
+          <p className="text-neutral-600">Nenhum restaurante encontrado.</p>
+          <button
+            type="button"
+            onClick={() => setAbrindoPlaces(true)}
+            className="mt-4 rounded-full bg-vermelho px-6 py-3 text-sm font-bold text-white"
+          >
+            Buscar e importar do Google Places
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-3 sm:gap-4 md:grid-cols-2">
+            {visiveis.map((r) => {
+              const visitasRest = visitas.filter((v) => v.restauranteId === r.id);
+              return (
+                <RestauranteCard
+                  key={r.id}
+                  restaurante={r}
+                  favorito={favoritos.includes(r.id)}
+                  qtdVisitas={visitasRest.length}
+                  ultimaVisita={visitasRest[0]?.dataVisita}
+                  onFavoritar={() => alternarFavorito(r.id)}
+                  onAbrir={() => setSelecionado(r)}
+                />
+              );
+            })}
+          </div>
+
+          {!soFavoritos && restaurantes.length < total && (
+            <div className="mt-8 flex flex-col items-center gap-2">
+              <p className="text-sm text-neutral-600">
+                Mostrando {restaurantes.length} de {total} restaurantes
+              </p>
+              <button
+                type="button"
+                onClick={carregarMais}
+                disabled={carregandoMais}
+                className="rounded-full border border-borda bg-cartao px-6 py-3 font-bold hover:border-vermelho disabled:opacity-60"
+              >
+                {carregandoMais ? "Carregando..." : "Carregar mais"}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Detalhes + Visitas + Reviews + Horários */}
       {selecionado && (
         <RestauranteModal
           restaurante={selecionado}
           favorito={favoritos.includes(selecionado.id)}
-          podeEditar={meus.some((r) => r.id === selecionado.id)}
-          onEditar={() => {
-            setEditando(selecionado);
+          visitas={visitas}
+          onAlternarFavorito={alternarFavorito}
+          onVisitasAtualizadas={carregarFavoritosEVisitas}
+          onEditarRestaurante={(rest) => {
+            setEditando(rest);
             setSelecionado(null);
           }}
-          onExcluir={() => excluir(selecionado.id)}
+          onRestauranteExcluido={async (id) => {
+            setSelecionado(null);
+            setFavoritos((prev) => prev.filter((f) => f !== id));
+            await Promise.all([
+              carregarRestaurantes(1, false),
+              carregarFavoritosEVisitas(),
+            ]);
+          }}
           onFechar={() => setSelecionado(null)}
         />
       )}
 
-      {/* Formulário (novo ou edição) */}
+      {/* Cadastro / Edição manual */}
       {(cadastrando || editando) && (
         <RestauranteFormModal
-          culinarias={tags.filter((t) => t !== "Todas")}
+          culinarias={tagsDisponiveis}
           inicial={editando ?? undefined}
-          onSalvar={editando ? editar : adicionar}
+          onSalvo={async (salvo) => {
+            const estavaEditando = editando !== null;
+            setCadastrando(false);
+            setEditando(null);
+            await carregarRestaurantes(1, false);
+            if (estavaEditando) {
+              setSelecionado(salvo);
+            }
+          }}
           onFechar={() => {
             setCadastrando(false);
             setEditando(null);
           }}
+        />
+      )}
+
+      {/* Busca / Importação Google Places */}
+      {abrindoPlaces && (
+        <BuscarPlacesModal
+          favoritos={favoritos}
+          onAlternarFavorito={alternarFavorito}
+          onSelecionarRestaurante={(rest) => {
+            setAbrindoPlaces(false);
+            setSelecionado(rest);
+          }}
+          onSincronizado={() => carregarRestaurantes(1, false)}
+          onFechar={() => setAbrindoPlaces(false)}
         />
       )}
     </>
