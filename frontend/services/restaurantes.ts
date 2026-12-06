@@ -7,6 +7,7 @@ import {
   RestaurantePayload,
   Review,
   ReviewLista,
+  TagContagem,
   Visita,
 } from "@/types/restaurante";
 import { apiFetch } from "@/services/api";
@@ -37,6 +38,10 @@ export async function listarRestaurantes(
 
   const query = params.toString();
   return apiFetch<RestauranteLista>(`/restaurantes${query ? `?${query}` : ""}`);
+}
+
+export async function listarTags(): Promise<TagContagem[]> {
+  return apiFetch<TagContagem[]>("/restaurantes/tags");
 }
 
 export async function buscarRestaurante(id: number): Promise<Restaurante> {

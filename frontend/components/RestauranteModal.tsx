@@ -16,6 +16,7 @@ import {
   substituirHorarios,
 } from "@/services/restaurantes";
 import { formatarDataCurta, formatarMoeda } from "@/utils/formatar";
+import { useUsuarioLogado } from "@/components/AuthGuard";
 
 type Props = {
   restaurante: Restaurante;
@@ -57,6 +58,9 @@ export default function RestauranteModal({
   onRestauranteExcluido,
   onFechar,
 }: Props) {
+  const usuario = useUsuarioLogado();
+  const ehAdmin = Boolean(usuario?.isAdmin);
+
   const [aba, setAba] = useState<Aba>("visitas");
   const [detalhe, setDetalhe] = useState<Restaurante>(restauranteInicial);
   const [erroGeral, setErroGeral] = useState("");
@@ -239,6 +243,7 @@ export default function RestauranteModal({
   }
 
   function abrirEditorHorarios() {
+    if (!ehAdmin) return;
     setHorariosForm(
       horarios.length > 0
         ? horarios.map((h) => ({ ...h }))
@@ -692,19 +697,21 @@ export default function RestauranteModal({
                     </ul>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={abrirEditorHorarios}
-                    className="rounded-full border border-borda bg-cartao px-5 py-2.5 text-sm font-bold hover:border-vermelho"
-                  >
-                    Editar horários
-                  </button>
+                  {ehAdmin && (
+                    <button
+                      type="button"
+                      onClick={abrirEditorHorarios}
+                      className="rounded-full border border-borda bg-cartao px-5 py-2.5 text-sm font-bold hover:border-vermelho"
+                    >
+                      Editar horários
+                    </button>
+                  )}
                 </>
               )}
             </div>
           )}
 
-          {confirmandoExclusao ? (
+          {ehAdmin && confirmandoExclusao ? (
             <div role="alert" className="rounded-2xl border border-vermelho bg-cartao p-4">
               <p className="font-bold">Excluir {detalhe.nome}?</p>
               <p className="mt-1 text-sm text-neutral-700">
@@ -737,7 +744,7 @@ export default function RestauranteModal({
               >
                 Voltar aos restaurantes
               </button>
-              {onEditarRestaurante && (
+              {ehAdmin && onEditarRestaurante && (
                 <button
                   type="button"
                   onClick={() => onEditarRestaurante(detalhe)}
@@ -746,7 +753,7 @@ export default function RestauranteModal({
                   Editar
                 </button>
               )}
-              {onRestauranteExcluido && (
+              {ehAdmin && onRestauranteExcluido && (
                 <button
                   type="button"
                   onClick={() => setConfirmandoExclusao(true)}

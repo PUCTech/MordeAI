@@ -81,10 +81,10 @@ export default function BuscarPlacesModal({
       >
         <div className="relative bg-marrom p-5 pr-16 sm:p-8 sm:pr-20">
           <p className="text-xs font-semibold uppercase tracking-widest text-[#E6D5BE]">
-            Google Places
+            Explorar lugares
           </p>
           <h2 className="text-2xl font-bold text-cartao sm:text-3xl">
-            Buscar e importar restaurantes
+            Buscar restaurantes
           </h2>
           <button
             type="button"
